@@ -84,20 +84,20 @@ mcp_start() {
     for jar in "$GHIDRA_INSTALL_DIR"/Ghidra/{Framework,Features,Processors}/*/lib/*.jar; do cp+=":$jar"; done
     nohup "$JAVA_HOME/bin/java" "-Xmx${GHIDRA_MCP_HEAP:-4g}" "-Dghidra.home=$GHIDRA_INSTALL_DIR" \
         -Dapplication.name=GhidraMCP -cp "$cp" com.xebyte.headless.GhidraMCPHeadlessServer \
-        --bind 127.0.0.1 --port "$port" >"$state/server.log" 2>&1 &
-    echo $! >"$state/server.pid"
+        --bind 127.0.0.1 --port "$port" >"$state/server-$port.log" 2>&1 &
+    echo $! >"$state/server-$port.pid"
     local _
     for _ in $(seq 60); do
         curl -sf "http://127.0.0.1:$port/check_connection" && { echo; return; }
-        kill -0 "$(cat "$state/server.pid")" 2>/dev/null || break
+        kill -0 "$(cat "$state/server-$port.pid")" 2>/dev/null || break
         sleep 1
     done
-    tail -n 20 "$state/server.log" >&2
-    die "ghidra-mcp did not start; see $state/server.log"
+    tail -n 20 "$state/server-$port.log" >&2
+    die "ghidra-mcp did not start; see $state/server-$port.log"
 }
 
 mcp_stop() {
-    local pid_file="$root/ghidra-mcp/server.pid" pid _
+    local pid_file="$root/ghidra-mcp/server-$port.pid" pid _
     [[ -f "$pid_file" ]] || { echo "not started by this script"; return; }
     pid="$(cat "$pid_file")"
     # The pid may have been reused since.

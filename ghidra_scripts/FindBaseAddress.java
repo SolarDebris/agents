@@ -3,10 +3,12 @@
 // would land exactly on the start of a string. The true base collects far more votes than
 // chance. Import the image raw at any address, without analysis, then run this.
 // Uses the program's endianness and pointer size, so import with the right language.
-// Args: [alignment]   default 0x1000. Retry with 0x10 if no candidate stands out, since
-//                     a stripped or missed header leaves the base unaligned.
+// Tries alignments 0x1000, 0x100 and 0x10 in turn and stops at the first STRONG result, since
+// a small header or vector area often leaves the base unaligned. The last line is the verdict.
+// Args: [alignment]   try only this alignment.
 //@category Firmware
 import ghidra.app.script.GhidraScript;
+import ghidra.program.model.address.Address;
 import ghidra.program.model.mem.MemoryBlock;
 import java.util.*;
 
@@ -22,20 +24,29 @@ public class FindBaseAddress extends GhidraScript {
     @Override
     public void run() throws Exception {
         String[] args = getScriptArgs();
-        long align = args.length > 0 ? Long.decode(args[0]) : 0x1000;
-        if (align <= 0 || (align & (align - 1)) != 0 || align > 0x1000000) {
-            throw new IllegalArgumentException("alignment must be a power of two up to 0x1000000");
+        long[] aligns = args.length > 0 ? new long[] { Long.decode(args[0]) } : new long[] { 0x1000, 0x100, 0x10 };
+        for (long align : aligns) {
+            if (align <= 0 || (align & (align - 1)) != 0 || align > 0x1000000) {
+                throw new IllegalArgumentException("alignment must be a power of two up to 0x1000000");
+            }
         }
 
-        MemoryBlock image = null;
+        // Largest run of adjoining initialized blocks, so an image already split into code and
+        // data blocks is still read whole.
+        Address start = null, runStart = null, runEnd = null;
+        long size = 0, run = 0;
         for (MemoryBlock b : currentProgram.getMemory().getBlocks()) {
-            if (b.isInitialized() && (image == null || b.getSize() > image.getSize())) image = b;
+            if (!b.isInitialized() || b.isOverlay()) continue;
+            if (runEnd == null || !b.getStart().equals(runEnd.next())) { runStart = b.getStart(); run = 0; }
+            runEnd = b.getEnd();
+            run += b.getSize();
+            if (run > size) { size = run; start = runStart; }
         }
-        if (image == null || image.getSize() > Integer.MAX_VALUE - 16) {
-            throw new IllegalStateException("need one initialized block smaller than 2 GB");
+        if (start == null || size > Integer.MAX_VALUE - 16) {
+            throw new IllegalStateException("need one initialized region smaller than 2 GB");
         }
-        byte[] data = new byte[(int) image.getSize()];
-        image.getBytes(image.getStart(), data);
+        byte[] data = new byte[(int) size];
+        currentProgram.getMemory().getBytes(start, data);
 
         // Offsets of NUL-terminated strings.
         List<Integer> strings = new ArrayList<>();
@@ -72,8 +83,8 @@ public class FindBaseAddress extends GhidraScript {
             }
         }
         words = Arrays.stream(near, 0, m).sorted().distinct().toArray();
-        println(String.format("FindBaseAddress: %d bytes, %d strings, %d candidate pointers, alignment 0x%x",
-            data.length, strings.size(), words.length, align));
+        println(String.format("FindBaseAddress: %d bytes, %d strings, %d candidate pointers",
+            data.length, strings.size(), words.length));
         if (strings.size() < 20) {
             println("FindBaseAddress: too few strings to vote. If entropy is high the image is encrypted or"
                 + " compressed. If it is just small, use its vector table: the base plus the offset of"
@@ -81,6 +92,15 @@ public class FindBaseAddress extends GhidraScript {
             return;
         }
 
+        for (long align : aligns) {
+            if (vote(align, words, strings, data.length, limit)) return;
+        }
+        println("FindBaseAddress: VERDICT no trustworthy base. Do not use the values above. Check the"
+            + " processor and endianness, strip headers, split the image, or decompress it.");
+    }
+
+    private boolean vote(long align, long[] words, List<Integer> strings, int length, long limit) throws Exception {
+        println(String.format("FindBaseAddress: alignment 0x%x", align));
         // Sample strings so the number of votes stays bounded, then rescore with all of them.
         List<Integer> sample = new ArrayList<>(strings);
         Collections.shuffle(sample, new Random(1));
@@ -97,7 +117,7 @@ public class FindBaseAddress extends GhidraScript {
             if (hits == null) continue;
             for (int s : hits) {
                 long base = p - s;
-                if (base >= 0 && base <= limit - data.length && n < votes.length) votes[n++] = base;
+                if (base >= 0 && base <= limit - length && n < votes.length) votes[n++] = base;
             }
         }
         Arrays.sort(votes, 0, n);
@@ -111,7 +131,7 @@ public class FindBaseAddress extends GhidraScript {
         ranked.sort((a, b) -> Long.compare(b[1], a[1]));
         if (ranked.isEmpty()) {
             println("FindBaseAddress: no candidates");
-            return;
+            return false;
         }
 
         List<long[]> top = new ArrayList<>();
@@ -126,8 +146,9 @@ public class FindBaseAddress extends GhidraScript {
                 c[0], c[1], 100.0 * c[1] / strings.size()));
         }
         double margin = top.size() > 1 ? (double) top.get(0)[1] / Math.max(1, top.get(1)[1]) : 99;
-        println(String.format("FindBaseAddress: best is %.1fx the runner-up: %s", margin,
-            margin >= 3 && top.get(0)[1] >= 20 ? "STRONG"
-                : "WEAK, do not trust; try another alignment, endianness or a split image"));
+        boolean strong = margin >= 3 && top.get(0)[1] >= 20;
+        println(String.format("FindBaseAddress: best is %.1fx the runner-up: %s", margin, strong ? "STRONG" : "WEAK"));
+        if (strong) println(String.format("FindBaseAddress: VERDICT base 0x%x", top.get(0)[0]));
+        return strong;
     }
 }

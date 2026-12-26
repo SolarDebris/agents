@@ -45,14 +45,13 @@ If the image holds a Linux filesystem, the base address steps do not apply. Inst
 Use the chip's datasheet where the part is known. Verify against the image in every case, using independent evidence:
 
 - **Cortex-M**: word 0 is the initial SP (inside SRAM, sometimes one past the end), and the following words are odd addresses that cluster in the code region. Those addresses bound the base. The vector table may sit after a bootloader or image header.
-- **Any architecture**: `FindBaseAddress.java` ranks bases by how many pointers land exactly on the start of a string. Import the image at 0 with the right language (step 3), then run it. Accept a `STRONG` result; on `WEAK`, retry with alignment `0x10`, the other endianness, or a better split of the image. Report the runner-up's score too.
+- **Any architecture**: `FindBaseAddress.java` ranks bases by how many pointers land exactly on the start of a string. Import the image at 0 with the right language (step 3), then run it. It tries alignments `0x1000`, `0x100` and `0x10` and ends with a `VERDICT` line. Trust a base it gives there, but still confirm it with the startup code. If it finds none, check the endianness, split the image, or work from the startup code and loader instead.
 - **8-bit and banked parts (8051, Z80)**: there are no 32-bit pointers to vote with. Collect the targets of absolute calls and find the offset at which most land just after a return instruction. Do this per region of the file: different offsets for different regions mean banked flash, and each bank needs its own overlay or program.
 - **Several images in one file** (boot stages, UEFI volumes, FIT): split first, then find a base for each part. PE and ELF parts carry their own.
 - **Processor not in Ghidra**: list `Ghidra/Processors` in the install. If it is missing, say so and name a tool that supports it. Do not force a similar one.
 
   ```bash
-  tools/ghidra.sh script targets/<slug>/ghidra <slug> app.bin FindBaseAddress.java        # 0x1000 alignment
-  tools/ghidra.sh script targets/<slug>/ghidra <slug> app.bin FindBaseAddress.java 0x10
+  tools/ghidra.sh script targets/<slug>/ghidra <slug> app.bin FindBaseAddress.java
   ```
 - Peripheral addresses used by the code must match the chip's reference manual.
 
@@ -63,7 +62,7 @@ Do not settle on a base just because Ghidra imported the file; it accepts any ba
 Use two tools on the same project. `tools/ghidra.sh setup` installs both, with a matching Ghidra.
 
 - **ghidra-mcp** (`mcp__ghidra-mcp__*` tools) changes the project: memory blocks, functions, names, types, analysis, emulation. Start its server with `tools/ghidra.sh mcp-start`. Pass `program` on every call. `rename_function` rejects names that are not PascalCase unless `strict_mode` is `off`, and one bad entry fails a whole batch. If the tools are missing, the user must approve the server in `.mcp.json` or restart Claude Code; until then the same operations are available as HTTP endpoints on `127.0.0.1:8089` (`GET /mcp/schema` lists them).
-- **ghidrasql** (`tools/ghidra.sh sql <project-dir> <name> <program> -q "SELECT ..."`, read-only unless `--write` comes first) answers bulk questions: strings, xrefs, call graph, pseudocode. Useful tables are `funcs`, `strings`, `xrefs`, `string_refs`, `callgraph_edges`, `pseudocode`, `memory_blocks` and `instructions`; `pragma_table_list` lists the rest. Imported functions also appear in `funcs`; exclude them with `namespace != '<EXTERNAL>'`. It prints only the last statement's result, so send one query per `-q`. Each call restarts Ghidra, so for more than a few queries run it in the background with `--http` and POST to `/query`.
+- **ghidrasql** (`tools/ghidra.sh sql <project-dir> <name> <program> -q "SELECT ..."`, read-only unless `--write` comes first) answers bulk questions: strings, xrefs, call graph, pseudocode. Useful tables are `funcs`, `strings`, `xrefs`, `string_refs`, `callgraph_edges`, `pseudocode`, `memory_blocks` and `instructions`; `pragma_table_list` lists the rest. Imported functions also appear in `funcs`; exclude them with `namespace != '<EXTERNAL>'`. It prints only the last statement's result, so send one query per `-q`. Each call restarts Ghidra, so for more than a few queries run it in the background with `--http --port <port>` and POST to `/query`. End it with a POST to `/shutdown`; killing the script leaves Ghidra running and holding the project. Join large tables such as `xrefs` outside SQL.
 
 **Only one process can hold a project.** Call `close_project` in ghidra-mcp before using `ghidra.sh import`, `script` or `sql`, and stop a ghidrasql server before `open_project`. If the user has Ghidra's GUI open with both plugins enabled, both tools can attach to it at once; use `ghidrasql --url http://127.0.0.1:18080`.
 
@@ -76,11 +75,13 @@ tools/ghidra.sh import targets/<slug>/firmware/extracted/app.bin targets/<slug>/
   -loader BinaryLoader -loader-baseAddr 0x08004000 -processor ARM:LE:32:Cortex -cspec default
 ```
 
-To change the base later, import again under a new project name. Then, in ghidra-mcp:
+**Check the calling convention too.** `default` is wrong for some builds, and nothing reports it: calls just lose arguments in the decompiler. Find a call with five or more arguments, such as task creation, and compare the decompiled arguments with the registers set before it. MIPS code that passes arguments 5 to 8 in `t0`-`t3` needs `-cspec eabi`. The `*.ldefs` files list the choices for each language.
+
+To change the base or compiler spec later, import again with `-overwrite`. Then, in ghidra-mcp:
 
 1. `open_project` (path to the `.gpr` file) and `open_program`
-2. `set_memory_block` with `write: false` on the image, so the decompiler folds literal pools and strings into constants. Skip this for regions that really are RAM.
-3. `create_memory_block` for RAM, and for peripherals with `volatile: true`, from the datasheet or SVD
+2. `set_memory_block` with `write: false` on the image, so the decompiler folds literal pools and strings into constants. An image that runs from RAM holds writable data as well: import only the code and constants with `-loader-length`, and create the data as its own writable block.
+3. `create_memory_block` for RAM, and for peripherals with `volatile: true`, from the datasheet or SVD. Give sizes as JSON numbers; a string such as `"0x400"` fails with a misleading error.
 4. `create_function` with `disassemble_first: true` at every real entry point: reset and exception vectors, or the start of code. For Thumb, clear bit 0 of the address and use a language that defaults to Thumb, such as `ARM:LE:32:Cortex`.
 5. `run_analysis`, then `save_program`
 
@@ -90,13 +91,13 @@ Afterwards name peripherals from an SVD file, and mirror the startup code's `.da
 
 **Verify before going on.** Tools report success even when a load is wrong. Confirm that the function count is plausible for the size, strings have cross-references, the reset handler looks like startup code, calls land on function starts, and little of the output is `halt_baddata` (ignore imported functions). If not, revisit step 2.
 
-Auto-analysis misses functions reached only through pointers. Run `FindPointerTables.java`, create every function it marks `NO FUNCTION`, and check for large gaps of undefined bytes with ghidra-mcp's `find_code_gaps`. Analyse again afterwards.
+Auto-analysis misses functions reached only through pointers. Run `FindPointerTables.java`, create the functions it marks `NO FUNCTION` (first check that each address is not a switch case inside another function), and check for large gaps of undefined bytes with ghidra-mcp's `find_code_gaps`. Analyse again afterwards.
 
 ## 4. Fingerprint the build
 
 Look for each of these, and separate what is proven from what is suggested:
 
-- **RTOS**: FreeRTOS, Zephyr, ThreadX/Azure RTOS, VxWorks, NuttX, RT-Thread, Mbed OS, embOS, uC/OS, QNX, or bare metal. Evidence includes version and assert strings, task names (`IDLE`, `Tmr Svc`), the shape of SVC/PendSV/SysTick handlers, and TCB layout. Find task creation calls, or a static task table with `FindPointerTables.java`, and list each task's name, entry point, priority and stack size.
+- **RTOS**: FreeRTOS, Zephyr, ThreadX/Azure RTOS, VxWorks, NuttX, RT-Thread, Mbed OS, embOS, uC/OS, QNX, or bare metal. Evidence includes version and assert strings, task names (`IDLE`, `Tmr Svc`), the shape of SVC/PendSV/SysTick handlers, and TCB layout. Find task creation calls, or a static task table with `FindPointerTables.java`, and list each task's name, entry point, priority and stack size. Created does not mean running: some RTOSes, eCos among them, create threads suspended, so check that each one is resumed before you call its service active. Strings can also belong to firmware embedded for another chip, such as a radio or an attached printer, so check that code refers to them.
 - **SDK/HAL**: STM32Cube, ESP-IDF, nRF5/nRF Connect, MCUXpresso, SimpleLink, and similar.
 - **Libraries**: lwIP, mbedTLS, wolfSSL, OpenSSL, cJSON, nanopb, TinyUSB, LittleFS, FatFs, NimBLE, MQTT/CoAP/Modbus stacks. Look for version strings, source paths, error strings, and constants such as AES S-boxes, SHA initial values and CRC tables.
 - **Toolchain**: GCC, Clang/armclang, IAR, Keil, Green Hills, from `.comment` strings, startup code, library routines and prologue style. Include optimisation level, build paths and dates.
