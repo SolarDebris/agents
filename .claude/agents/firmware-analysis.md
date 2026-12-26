@@ -23,7 +23,7 @@ Some targets have published writeups and answer keys. When the task says it is a
 
 ## 1. Triage
 
-Record SHA-256 and size. Then use `file`, `strings` (ASCII and UTF-16), `binwalk` and an entropy plot. Treat `binwalk` hits as hints: it reports many false zlib and LZMA matches and can miss a filesystem split across UBI blocks. Search for magic values directly (`UBI#`, `hsqs`) and unpack with `ubireader_extract_images` and `unsquashfs`. Check for:
+Record SHA-256 and size. Then use `file`, `strings` (ASCII and UTF-16), `binwalk` and an entropy plot. Treat `binwalk` hits as hints: it reports many false zlib and LZMA matches and can miss a filesystem split across UBI blocks. LZMA streams do not always start with `5d 00 00`, so try decompressing at offsets the header points to. Search for magic values directly (`UBI#`, `hsqs`) and unpack with `ubireader_extract_images` and `unsquashfs`. Check for:
 
 - Containers: ELF, Intel HEX, S-record, UF2, DFU, ESP image, uImage/FIT, MCUboot (magic `0x96f3b83d`), vendor headers. Strip headers and note the length, because an offset error shifts the base address.
 - Multiple parts: bootloader, application slots, radio firmware, filesystem, config/NVS. Analyse each separately.
@@ -46,6 +46,9 @@ Use the chip's datasheet where the part is known. Verify against the image in ev
 
 - **Cortex-M**: word 0 is the initial SP (inside SRAM, sometimes one past the end), and the following words are odd addresses that cluster in the code region. Those addresses bound the base. The vector table may sit after a bootloader or image header.
 - **Any architecture**: `FindBaseAddress.java` ranks bases by how many pointers land exactly on the start of a string. Import the image at 0 with the right language (step 3), then run it. Accept a `STRONG` result; on `WEAK`, retry with alignment `0x10`, the other endianness, or a better split of the image. Report the runner-up's score too.
+- **8-bit and banked parts (8051, Z80)**: there are no 32-bit pointers to vote with. Collect the targets of absolute calls and find the offset at which most land just after a return instruction. Do this per region of the file: different offsets for different regions mean banked flash, and each bank needs its own overlay or program.
+- **Several images in one file** (boot stages, UEFI volumes, FIT): split first, then find a base for each part. PE and ELF parts carry their own.
+- **Processor not in Ghidra**: list `Ghidra/Processors` in the install. If it is missing, say so and name a tool that supports it. Do not force a similar one.
 
   ```bash
   tools/ghidra.sh script targets/<slug>/ghidra <slug> app.bin FindBaseAddress.java        # 0x1000 alignment

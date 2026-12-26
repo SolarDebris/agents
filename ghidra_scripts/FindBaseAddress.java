@@ -1,5 +1,5 @@
 // Ranks load addresses for a raw firmware image of any architecture.
-// Every aligned word that could be an absolute pointer votes for the bases at which it
+// Every aligned word that could be an absolute pointer, and has others near it, votes for the bases at which it
 // would land exactly on the start of a string. The true base collects far more votes than
 // chance. Import the image raw at any address, without analysis, then run this.
 // Uses the program's endianness and pointer size, so import with the right language.
@@ -12,6 +12,7 @@ import java.util.*;
 
 public class FindBaseAddress extends GhidraScript {
     private static final int MIN_STRING = 8;
+    private static final int NEAR = 4;
     private static final long MAX_VOTES = 20_000_000L;
 
     private static boolean text(byte b) {
@@ -57,11 +58,26 @@ public class FindBaseAddress extends GhidraScript {
             }
             words[w] = v;
         }
-        words = Arrays.stream(words).filter(v -> v > 0xfff).sorted().distinct().toArray();
-        println(String.format("FindBaseAddress: %d bytes, %d strings, %d distinct words, alignment 0x%x",
+        // Real pointers sit near other pointers into the same image. Instructions that look like
+        // pointers, such as MIPS addiu, mostly do not.
+        long[] near = new long[words.length];
+        int m = 0;
+        for (int w = 0; w < words.length; w++) {
+            if (words[w] <= 0xfff) continue;
+            for (int k = Math.max(0, w - NEAR); k <= Math.min(words.length - 1, w + NEAR); k++) {
+                if (words[k] != words[w] && Math.abs(words[k] - words[w]) < data.length) {
+                    near[m++] = words[w];
+                    break;
+                }
+            }
+        }
+        words = Arrays.stream(near, 0, m).sorted().distinct().toArray();
+        println(String.format("FindBaseAddress: %d bytes, %d strings, %d candidate pointers, alignment 0x%x",
             data.length, strings.size(), words.length, align));
         if (strings.size() < 20) {
-            println("FindBaseAddress: too few strings to vote. Is the image encrypted or compressed?");
+            println("FindBaseAddress: too few strings to vote. If entropy is high the image is encrypted or"
+                + " compressed. If it is just small, use its vector table: the base plus the offset of"
+                + " the reset code equals the reset vector.");
             return;
         }
 
