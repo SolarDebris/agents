@@ -72,7 +72,7 @@ When the device does not respond as predicted, use the raw log to find which ass
 
 Rank the inputs by reachability, authentication, and complexity of the parsing. Note specific weaknesses seen in the code: unchecked lengths, missing authentication, debug commands left enabled, hardcoded credentials, unsigned updates, and library CVE leads from `firmware.md` whose affected code is reachable.
 
-If another firmware version is available, repeat each demonstration on both, compare the affected functions and the scripts and defaults that start the service, and say which findings it fixes. Label each as **confirmed on hardware** or **confirmed in emulation** (demonstrated, with the evidence), **supported by code** (full path from input to flaw traced), or **suspected**. Give the path with addresses, attacker position and impact. A crash-triggering test belongs only on a device the user has approved for it. For real findings, suggest reporting them to the vendor.
+If another firmware version is available, repeat each demonstration on both, compare the affected functions and the scripts and defaults that start the service, and say which findings it fixes. A demonstration that no longer works does not prove a fix: confirm it in the code, and check that a control still reaches the same path. Label each as **confirmed on hardware** or **confirmed in emulation** (demonstrated, with the evidence), **supported by code** (full path from input to flaw traced), or **suspected**. Give the path with addresses, attacker position and impact. A crash-triggering test belongs only on a device the user has approved for it. For real findings, suggest reporting them to the vendor.
 
 ## attack-surface.md format
 
