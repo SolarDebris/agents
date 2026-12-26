@@ -37,6 +37,7 @@ If the image holds a Linux filesystem, the base address steps do not apply. Inst
 - Find what listens: read init scripts, `inetd` and firewall configuration, and look for programs importing `bind`, `listen` and `recvfrom`. Note what starts by default and which interface it binds.
 - Load the few programs that matter: the vendor's own code that handles network input before login. Say why each was chosen and what was left out. Open source daemons only need a version.
 - Check scripts and web code (shell, Lua, PHP, CGI). Vendors often compile Lua with altered opcodes; the firmware's own interpreter or `luac` reveals the mapping.
+- Find the shipped defaults, since they decide which services and features are on. Look for partition images, default configuration and product data anywhere in the filesystem. If a file is encrypted, find the firmware code that reads it and run that code in isolation. Say a default is missing only after this search.
 - Record hardening per program: PIE, stack canaries, RELRO, NX, and the user it runs as.
 
 ## 2. Architecture and base address

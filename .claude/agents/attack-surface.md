@@ -58,7 +58,7 @@ Default to Python (`pyserial`, `pyusb`, `bleak`, `python-can`, `scapy`, or plain
 - Tests using frames worked out from the firmware or captured from the device. A round trip through your own encoder and decoder proves only that they agree with each other, so include independent vectors, for instance by emulating the firmware's CRC or parser function (ghidra-mcp's `emulate_function`, Unicorn or Qiling)
 - A short README with dependencies, wiring or connection steps, and examples
 
-Comment constants with the firmware address they came from. Run the tests. Where practical, exercise the client against an emulated target: Renode or QEMU for an RTOS, Unicorn for a single function, or, for a Linux daemon, `qemu-user` in a chroot inside its own network and mount namespaces. Never run firmware outside such isolation. List any setting you had to invent, since behaviour that depends on it is not established.
+Comment constants with the firmware address they came from. Run the tests. Where practical, exercise the client against an emulated target: Renode or QEMU for an RTOS, Unicorn for a single function, or, for a Linux daemon, `qemu-user` in a chroot inside its own network and mount namespaces. Never run firmware outside such isolation. Take settings from the image's shipped defaults where they exist. List any setting you had to invent, since behaviour that depends on it is not established.
 
 ## 4. Talk to the device
 
@@ -72,7 +72,7 @@ When the device does not respond as predicted, use the raw log to find which ass
 
 Rank the inputs by reachability, authentication, and complexity of the parsing. Note specific weaknesses seen in the code: unchecked lengths, missing authentication, debug commands left enabled, hardcoded credentials, unsigned updates, and library CVE leads from `firmware.md` whose affected code is reachable.
 
-Label each as **confirmed on hardware** or **confirmed in emulation** (demonstrated, with the evidence), **supported by code** (full path from input to flaw traced), or **suspected**. Give the path with addresses, attacker position and impact. A crash-triggering test belongs only on a device the user has approved for it. For real findings, suggest reporting them to the vendor.
+If another firmware version is available, repeat each demonstration on both, compare the affected functions and the scripts and defaults that start the service, and say which findings it fixes. Label each as **confirmed on hardware** or **confirmed in emulation** (demonstrated, with the evidence), **supported by code** (full path from input to flaw traced), or **suspected**. Give the path with addresses, attacker position and impact. A crash-triggering test belongs only on a device the user has approved for it. For real findings, suggest reporting them to the vendor.
 
 ## attack-surface.md format
 
