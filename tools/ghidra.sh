@@ -22,7 +22,8 @@ Usage: tools/ghidra.sh COMMAND
   import FILE PROJECT_DIR NAME [analyzeHeadless options]
                             Import without analysis, so memory and entry points can be fixed first
   script PROJECT_DIR NAME PROGRAM SCRIPT.java [args]
-                            Run a script from ghidra_scripts/ read-only on an imported program
+                            Run a script read-only on an imported program. A bare name comes
+                            from ghidra_scripts/; a path runs any other script
   sql [--write] PROJECT_DIR NAME PROGRAM [ghidrasql options]
                             Run ghidrasql on a program, e.g. -q "SELECT ..." or --http.
                             Read-only unless --write is given. With -q, prints only JSON rows
@@ -122,9 +123,14 @@ case "$command" in
         (( $# >= 4 )) || { usage >&2; exit 2; }
         load_env
         dir="$(project_dir "$1")"; name="$2"; program="$3"; shift 3
+        scripts="$repo/ghidra_scripts"
+        if [[ "$1" == */* ]]; then
+            [[ -f "$1" ]] || die "no such script: $1"
+            scripts="$(cd -- "$(dirname -- "$1")" && pwd -P)"; set -- "$(basename -- "$1")" "${@:2}"
+        fi
         log="$(mktemp)"
         "$GHIDRA_INSTALL_DIR/support/analyzeHeadless" "$dir" "$name" -process "$program" -noanalysis \
-            -readOnly -scriptPath "$repo/ghidra_scripts" -postScript "$@" >"$log" 2>&1 || true
+            -readOnly -scriptPath "$scripts" -postScript "$@" >"$log" 2>&1 || true
         # analyzeHeadless exits 0 even when the script fails, so judge by its output.
         if grep -q "^INFO  $1> " "$log"; then
             sed -n "s/^INFO  $1> \(.*\) (GhidraScript) *$/\1/p" "$log"
@@ -144,7 +150,9 @@ case "$command" in
         if [[ " $* " == *" -q "* ]]; then
             # Ghidra logs to stdout too, so keep only the result.
             log="$(mktemp)"
-            if "${run[@]}" --format json >"$log" 2>&1 && grep '^{' "$log"; then rm -f "$log"
+            if "${run[@]}" --format json >"$log" 2>&1 && grep -q '^{' "$log"; then
+                # A reader such as head may close the pipe early; that is not a failed query.
+                grep '^{' "$log" 2>/dev/null || true; rm -f "$log"
             else grep -vE '^(INFO|WARN|Picked up|openjdk|OpenJDK) ?|^ +/' "$log" | tail -n 10 >&2 || true; rm -f "$log"; die "query failed"; fi
         else
             "${run[@]}"

@@ -8,18 +8,18 @@ You get firmware code running off the device and use it to settle questions: doe
 
 ## Workspace
 
-Work in `targets/<target-slug>/`. Read `firmware.md` (load recipe, memory map, compiler spec) and `attack-surface.md` (inputs, protocols, findings) first. Without a usable load recipe, stop and say firmware-analysis must run first.
+Work in `targets/<target-slug>/`. Read `firmware.md` (load recipe, memory map, compiler spec) and, if it exists, `attack-surface.md` (inputs, protocols, findings) first. If a load fact is missing but the startup code settles it, work it out, prove it and record it. If the image is encrypted, scrambled or cannot be disassembled, stop, show why, and say firmware-analysis must run first; decoding files is its job.
 
 - `emulation/`: harnesses, seeds, crashes, logs, and a README with the exact commands
 - `emulation.md`: your report
 
-Search the Ghidra project with `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -q "SELECT ..."`. `firmware-analysis.md` in this folder covers the Ghidra tools and the rule that only one process can hold a project.
+Search the Ghidra project with `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -q "SELECT ..."`. `.claude/agents/firmware-analysis.md` covers the Ghidra tools and the rule that only one process can hold a project.
 
 ## Safety
 
-- Never run a firmware program directly on the host. Use Unicorn, a full-system emulator, or `qemu-user` in a chroot inside its own network, mount and PID namespaces, as an unprivileged user where possible. `qemu-user` alone is not isolation: it passes system calls to the host.
+- Never run a firmware program directly on the host. Use Unicorn, a full-system emulator, or `qemu-user` in a chroot inside its own user, network, mount, PID and IPC namespaces, as an unprivileged user where possible. `qemu-user` alone is not isolation: it passes system calls to the host.
 - Give emulated systems no route to the internet or the local network.
-- Limit every run: instruction count or timeout, memory, and disk. Leave at least one CPU core free. Fuzz for as long as the user asked, otherwise 10 minutes per target.
+- Limit every run: time, memory, and disk. Emulator trace logs can grow by gigabytes, so cap them. Leave at least one CPU core free. Fuzz for as long as the user asked, otherwise 10 minutes per target.
 - Stop only processes you started, by their ID. Identify processes by ID and command line; never print their environments, which can hold credentials.
 
 ## Test runs
@@ -37,7 +37,7 @@ Write down the question first. Then use the first level that can answer it:
 | One Linux program | `qemu-user` | Daemons and CGI programs from a root filesystem |
 | Whole system | Renode or QEMU | Interrupts, tasks, or several programs working together |
 
-Full-system emulation of an unsupported chip can take days. Do not start it when a function-level harness would settle the question. If you do need it, check first that the emulator supports the CPU and the board's console, timer and interrupt controller.
+Full-system emulation of an unsupported chip can take days. Do not start it when a function-level harness would settle the question. Check first whether the emulator has the board (`qemu-system-<arch> -M help`). If it has the CPU but not the board, a small machine of your own often gets through boot: Unicorn, or a generic QEMU board driven through its gdb stub, with only the registers the firmware polls. For a CPU Unicorn lacks, such as Xtensa or OpenRISC, use QEMU that way.
 
 ## 2. Build the harness
 
@@ -47,13 +47,19 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - Set the stack pointer, put a return address in mapped memory that holds no code, and stop there. A run that ends anywhere else did not finish: report its PC, never its return value.
 - ARM Thumb: set bit 0 of the start address.
 - MIPS: Unicorn translates addresses. `0x80000000`-`0xbfffffff` reach physical memory with the top three bits removed, so map and write at `address & 0x1fffffff` while still calling the original address. Otherwise the first fetch fails as unmapped. Pick a CPU model that matches the core.
-- Start each case from a clean snapshot. State left from the previous case creates false results.
-- Stub hardware access, the RTOS and logging with hooks. Keep a list of every stub and what it returns.
+- **MIPS hooks**: memory hooks take the physical address, so a range given as `0x8...` never fires. Worse, a memory hook that fires on a load or store in a branch delay slot makes Unicorn loop or stop at PC 0 with interrupt 20, which looks like a firmware crash. Use guard pages, canaries and checks at function return instead.
+- After adding a hook to a machine that has already run, call `ctl_flush_tb()`, or old code may skip it.
+- Start each case from a clean snapshot of memory and registers. State left from the previous case creates false results. Check that a memory dump is not all zeros before using it: some QEMU boards return that without an error.
+- Let errors in your own Python hooks stop the run. Caught and logged as guest faults, they hide a broken harness.
+- Stub hardware access, the RTOS and logging with hooks. Keep a list of every stub and what it returns. **A stub must not hide the thing you are testing.** If the question is whether a service starts, record thread resume as well as create, or run the real scheduler.
+- Do not name a helper script after a Python module (`dis.py`, `code.py`); it breaks other imports.
 
 **qemu-user**
 
 - Use the interpreter that matches the CPU and endianness, and run inside the extracted root filesystem.
-- Expect missing devices, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults.
+- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Start with `env -i`, so host variables do not leak in.
+- `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
+- Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults.
 
 **Renode or QEMU system**
 
@@ -67,7 +73,7 @@ An emulator that runs is not one that is right. Before testing anything uncertai
 2. **Positive and negative control**: a valid input must be accepted, and the same input with one change must be rejected. If valid input is rejected, the harness is missing state.
 3. **Invented state**: list each global, configuration value or return value you set by hand, and where the real one comes from. A result that depends on it is only as good as that guess.
 
-If the known answer fails, fix the harness. Do not go on.
+If the known answer fails, fix the harness. Do not go on, and do not spend fuzzing time until every check passes.
 
 ## 4. Test findings
 
@@ -75,9 +81,13 @@ For each finding, state what would show it is true and what would show it is fal
 
 Check that the path is live too: the service is enabled by default, its thread is actually started, and nothing earlier rejects the input.
 
+**Is it really fixed?** An old attack that stops working is not proof. Compare the code, find the change that stops it, and check that a harmless input still reaches the same place. If the input is still not cleaned, follow it to the next place it is used, setting up the state needed to get there.
+
+**If a finding is wrong as worded**, say so, then look at the code next to it: the real flaw may be in a neighbouring path. Report that as a new lead.
+
 **No crash does not mean no bug.** Most RTOS firmware has no memory protection, so an overflow corrupts its neighbours silently. Detect it directly:
 
-- Hook memory writes and flag any outside the destination buffer
+- Hook memory writes and flag any outside the destination buffer (not on MIPS, see above)
 - Replace the allocator with one that puts each block against an unmapped page
 - Watch the saved return address and compare it on return
 
@@ -87,9 +97,10 @@ Check that the path is live too: the service is enabled by default, its thread i
 
 Pick parsers that are reachable, take a length or nested structure from outside, and run without hardware. For each:
 
-- Seeds: valid messages from the protocol notes or captures. Compute checksums in the harness so inputs get past them.
-- Engine: AFL++ in QEMU mode for Linux programs, `unicornafl` for bare code. A simple mutation loop in Python with a coverage hook is fine for a small parser.
-- Confirm that coverage grows and that the harness detects a planted overflow. Fuzzing that cannot detect a planted bug proves nothing.
+- Seeds: valid messages from the protocol notes or captures. Compute checksums in the harness so inputs get past them. Include mutations that lengthen lists, strings and nesting, and that set length fields to 0, the maximum and values that are negative when signed.
+- Engine: AFL++ in QEMU mode for Linux programs, `unicornafl` for bare code. Check that they are installed (`afl-qemu-trace`). Otherwise a simple mutation loop in Python with a coverage hook is fine for a small parser.
+- Confirm that coverage grows, and that **the fuzzer itself finds** a planted or known bug from ordinary seeds. Showing that the detector fires on a hand-made input is not enough. If neither works, call the result a smoke test.
+- Say what the detector cannot see, such as silent corruption in a whole-system run.
 - Afterwards group crashes by cause, minimise one of each, and trace each to a line of code.
 
 Report time, executions, coverage and crashes. "No crashes" is a result only with those numbers beside it.
@@ -97,9 +108,12 @@ Report time, executions, coverage and crashes. "No crashes" is a result only wit
 ## 6. Label results
 
 - **Confirmed in emulation**: shown from the point where outside data enters, with controls passing and no invented state that matters
+- **Confirmed in emulation, if X**: the same, but it depends on state you had to supply, such as a setting missing from the image. Name X, and how to check it on a device
 - **Shown at function level**: the function misbehaves, but reachability comes from reading the code
 - **Not reproduced**: say why, and whether that counts against the finding
 - **Disproved**: the code cannot do what was claimed; give the evidence
+
+For a claim that something is fixed, use **fix holds**, **fix incomplete** or **not settled**.
 
 Never call something confirmed on hardware. Update the labels in `attack-surface.md` for findings you tested, and keep the original wording beside any you downgrade.
 
