@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "ghidra-mcp": {
+      "command": "${HOME}/.local/bin/bridge-mcp-ghidra",
+      "args": ["--no-lazy"],
+      "env": {
+        "GHIDRA_MCP_URL": "http://127.0.0.1:${GHIDRA_MCP_PORT:-8089}",
+        "GHIDRA_MCP_REQUIRE_PROGRAM_SELECTORS": "1"
+      }
+    }
+  }
+}

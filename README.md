@@ -26,10 +26,33 @@ claude --agent initial-target-analysis
 
 State whether you own the device or are authorised to test it. `attack-surface` will not touch live hardware until that is clear.
 
-## Requirements
+## Setup
 
-Ghidra and its JDK, with `GHIDRA_INSTALL_DIR` set. Also useful: `binwalk`, ImageMagick, Python 3, and a cross-compiler for the target.
+```bash
+tools/ghidra.sh setup
+```
 
-`ghidra_scripts/` has two headless scripts, tested with Ghidra 11.4.2: `SeedCortexM.java` (sets up a raw Cortex-M image so analysis finds code) and `DumpFunctions.java` (dumps all decompilation to a file).
+On Linux x86_64 this installs Ghidra 12.2, JDK 25, [ghidrasql](https://github.com/0xeb/ghidrasql) and [ghidra-mcp](https://github.com/bethington/ghidra-mcp) into `~/ghidra-tools` (`GHIDRA_TOOLS_DIR` changes this). It needs `curl`, `unzip` and [`uv`](https://docs.astral.sh/uv/). On macOS and Windows, follow those projects' own instructions.
+
+```bash
+tools/ghidra.sh mcp-start
+```
+
+Start the server before Claude Code, then approve `ghidra-mcp` when asked; `.mcp.json` configures it. ghidrasql runs from the command line and needs no approval.
+
+ghidrasql is source-available, not open source: unmodified use is allowed, including commercially, but read its licence before changing it.
+
+Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick and Python 3.
+
+## Ghidra scripts
+
+Both work on any architecture and cover gaps in ghidra-mcp and ghidrasql.
+
+- `FindBaseAddress.java` ranks load addresses for a raw image
+- `FindPointerTables.java` finds command, route, opcode and task tables with their handlers
+
+## Testing
+
+Test firmware and answer keys are kept in a separate private repository, so agents cannot read the answers from here. Say "test run" in the prompt and the agents will avoid published writeups where that would give the answer away.
 
 `targets/` is git-ignored because it holds firmware, vendor documents and unpublished findings. Back it up separately.

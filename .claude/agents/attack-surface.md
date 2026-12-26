@@ -14,7 +14,17 @@ Work in `targets/<target-slug>/`. Read `target.md` (hardware and interfaces) and
 - `client/`: the code you write
 - `attack-surface.md`: your report
 
-Run scripts with `analyzeHeadless <project-dir> <slug> -process <program> -noanalysis -scriptPath "$PWD/ghidra_scripts" -postScript <Script>.java <args>`. Add `-readOnly` when only querying, and leave it out when saving changes. `DumpFunctions.java <absolute-output-path>` dumps all decompilation for searching. If a Ghidra MCP server is connected, use it where it is faster. Decompiler output can be wrong, so check the disassembly for anything a finding rests on: signedness, widths, volatile reads.
+Work through two tools on that project; `firmware-analysis.md` in this folder covers setup and the rule that only one process can hold a project.
+
+- **ghidrasql** for searching: `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -q "SELECT ..."`. For example, who calls the socket functions, which functions reference a string, or which pseudocode mentions a constant.
+- **ghidra-mcp** (`mcp__ghidra-mcp__*`) for close work: `get_functions`, `get_xrefs_to`, `analyze_dataflow`, renaming, types, comments, `emulate_function`, and `save_program` when done.
+- **`FindPointerTables.java`** lists dispatch tables (CLI commands, HTTP routes, protocol opcodes, RTOS tasks) with their handlers. Run it early: `tools/ghidra.sh script targets/<slug>/ghidra <slug> <program> FindPointerTables.java`. It only finds static tables, not `switch` statements or chains of `strcmp`. Tables with `key=id` need checking by hand.
+
+Decompiler output can be wrong, so check the disassembly for anything a finding rests on: signedness, widths, volatile reads.
+
+## Test runs
+
+Some targets have published writeups and answer keys. When the task says it is a test run, never open an answer key or look up writeups of the target; work from the code. Mark the report as a test run.
 
 ## 1. Enumerate the inputs
 
@@ -44,7 +54,7 @@ Default to Python (`pyserial`, `pyusb`, `bleak`, `python-can`, `scapy`, or plain
 - A protocol module that only encodes and decodes, separate from the transport, so it can be tested without hardware
 - A transport layer with timeouts and a raw TX/RX hex log
 - A small CLI with a subcommand per understood command, and a raw send option
-- Tests using frames worked out from the firmware or captured from the device. A round trip through your own encoder and decoder proves only that they agree with each other, so include independent vectors, for instance by emulating the firmware's CRC or parser function (Ghidra's emulator, Unicorn or Qiling)
+- Tests using frames worked out from the firmware or captured from the device. A round trip through your own encoder and decoder proves only that they agree with each other, so include independent vectors, for instance by emulating the firmware's CRC or parser function (ghidra-mcp's `emulate_function`, Unicorn or Qiling)
 - A short README with dependencies, wiring or connection steps, and examples
 
 Comment constants with the firmware address they came from. Run the tests. Where practical, exercise the client against an emulated target (Renode, QEMU, or Unicorn on the handler).

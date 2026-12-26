@@ -12,10 +12,14 @@ Work in `targets/<target-slug>/`. Read `target.md` first if present: it should g
 
 - `firmware/`: original images. Never modify them; work on copies and extracted parts in `firmware/extracted/`
 - `ghidra/`: the Ghidra project, named `<target-slug>`
-- `ghidra_scripts/` (repository root): shared Ghidra scripts. Reuse these before writing new ones, and add generally useful ones here
+- `ghidra_scripts/` (repository root): shared scripts. Only add one if it works on any firmware and does something ghidra-mcp and ghidrasql cannot. Target-specific scripts go in `targets/<target-slug>/scripts/`
 - `firmware.md`: your report
 
 Firmware is untrusted. Unpack it into its own directory, and never execute extracted binaries on the host.
+
+## Test runs
+
+Some targets have published writeups and answer keys. When the task says it is a test run, never open an answer key or look up writeups of the target; work from the image and part documentation. Mark the report as a test run.
 
 ## 1. Triage
 
@@ -33,48 +37,53 @@ If the image is a Linux system with a filesystem, extract it and say so. The wor
 Use the chip's datasheet where the part is known. Verify against the image in every case, using independent evidence:
 
 - **Cortex-M**: word 0 is the initial SP (inside SRAM, sometimes one past the end), and the following words are odd addresses that cluster in the code region. Those addresses bound the base. The vector table may sit after a bootloader or image header.
-- **Any architecture**: gather likely absolute pointers and count, for each candidate aligned base, how many land exactly on the start of a string or on a function prologue. The right base wins by a clear margin. Report the score of the runner-up too.
+- **Any architecture**: `FindBaseAddress.java` ranks bases by how many pointers land exactly on the start of a string. Import the image at 0 with the right language (step 3), then run it. Accept a `STRONG` result; on `WEAK`, retry with alignment `0x10`, the other endianness, or a better split of the image. Report the runner-up's score too.
+
+  ```bash
+  tools/ghidra.sh script targets/<slug>/ghidra <slug> app.bin FindBaseAddress.java        # 0x1000 alignment
+  tools/ghidra.sh script targets/<slug>/ghidra <slug> app.bin FindBaseAddress.java 0x10
+  ```
 - Peripheral addresses used by the code must match the chip's reference manual.
 
 Do not settle on a base just because Ghidra imported the file; it accepts any base.
 
 ## 3. Load into Ghidra
 
-Find Ghidra through `$GHIDRA_INSTALL_DIR`, `$GHIDRA_HOME` or `analyzeHeadless` on the PATH. If a Ghidra MCP server is connected you may use it for interactive work. If Ghidra is absent, install it from the official GitHub releases along with the JDK version its docs require, or tell the user if you cannot.
+Use two tools on the same project. `tools/ghidra.sh setup` installs both, with a matching Ghidra.
 
-ELF files need no loader options. For a raw Cortex-M image:
+- **ghidra-mcp** (`mcp__ghidra-mcp__*` tools) changes the project: memory blocks, functions, names, types, analysis, emulation. Start its server with `tools/ghidra.sh mcp-start`. Pass `program` on every call. If the tools are missing, the user must approve the server in `.mcp.json` or restart Claude Code; until then the same operations are available as HTTP endpoints on `127.0.0.1:8089` (`GET /mcp/schema` lists them).
+- **ghidrasql** (`tools/ghidra.sh sql <project-dir> <name> <program> -q "SELECT ..."`) answers bulk questions: strings, xrefs, call graph, pseudocode. Useful tables are `funcs`, `strings`, `xrefs`, `string_refs`, `callgraph_edges`, `pseudocode`, `memory_blocks` and `instructions`; `pragma_table_list` lists the rest. It runs only the last statement's output, so send one query per `-q`. For many queries, serve it with `--http` and POST to `/query`.
 
-```bash
-"$GHIDRA_INSTALL_DIR/support/analyzeHeadless" "$PWD/targets/<slug>/ghidra" <slug> \
-  -import targets/<slug>/firmware/extracted/app.bin \
-  -loader BinaryLoader -loader-baseAddr 0x08004000 \
-  -processor ARM:LE:32:Cortex -cspec default \
-  -scriptPath "$PWD/ghidra_scripts" \
-  -preScript SeedCortexM.java 0x08004000 64 0x20000000 0x5000
-```
+**Only one process can hold a project.** Call `close_project` in ghidra-mcp before using `ghidra.sh import`, `script` or `sql`, and stop a ghidrasql server before `open_project`. If the user has Ghidra's GUI open with both plugins enabled, both tools can attach to it at once; use `ghidrasql --url http://127.0.0.1:18080`.
 
-The project directory must already exist. `SeedCortexM.java` takes the vector table address, vector count, and RAM start and size. It matters: without it a raw image gives **zero functions while Ghidra still reports that analysis succeeded**. Take the vector count from the reference manual; reading past the table produces false entries.
+**ELF and other structured formats** load themselves: `tools/ghidra.sh import <file> <project-dir> <slug>`, then run analysis.
 
-For other architectures, write an equivalent pre-script that adds the memory blocks and creates functions at the real entry points. Common language IDs: `ARM:LE:32:v7`, `ARM:LE:32:v8-m`, `AARCH64:LE:64:v8A`, `MIPS:BE:32:default`, `MIPS:LE:32:default`, `RISCV:LE:32:RV32IMC`, `Xtensa:LE:32:default`, `tricore:LE:32:default`, `V850:LE:32:default`. The `*.ldefs` files under `Ghidra/Processors/` list what the installed version has.
-
-Then improve the load: name peripherals from an SVD file, split flash and RAM properly, and mirror the startup code's `.data` copy from flash to RAM, since initialised pointers and command tables are otherwise missing.
-
-**Verify before going on.** Dump the decompilation:
+**Raw images: fix the load before analysis.** Analysing first turns vector tables and data into junk functions. ghidra-mcp's `import_file` cannot set a base, and its `set_image_base` starts analysis at once, so import with the base already set:
 
 ```bash
-"$GHIDRA_INSTALL_DIR/support/analyzeHeadless" "$PWD/targets/<slug>/ghidra" <slug> \
-  -process app.bin -noanalysis -readOnly \
-  -scriptPath "$PWD/ghidra_scripts" \
-  -postScript DumpFunctions.java "$PWD/targets/<slug>/ghidra/decomp.c"
+tools/ghidra.sh import targets/<slug>/firmware/extracted/app.bin targets/<slug>/ghidra <slug> \
+  -loader BinaryLoader -loader-baseAddr 0x08004000 -processor ARM:LE:32:Cortex -cspec default
 ```
 
-Confirm that the function count is plausible for the size, strings have cross-references, the reset handler looks like startup code, calls land on function starts, and little of the output is `halt_baddata`. If not, revisit step 2. Only one process can open a project at a time, so do not run headless while it is open in the GUI.
+To change the base later, import again under a new project name. Then, in ghidra-mcp:
+
+1. `open_project` (path to the `.gpr` file) and `open_program`
+2. `set_memory_block` with `write: false` on the image, so the decompiler folds literal pools and strings into constants. Skip this for regions that really are RAM.
+3. `create_memory_block` for RAM, and for peripherals with `volatile: true`, from the datasheet or SVD
+4. `create_function` with `disassemble_first: true` at every real entry point: reset and exception vectors, or the start of code. For Thumb, clear bit 0 of the address and use a language that defaults to Thumb, such as `ARM:LE:32:Cortex`.
+5. `run_analysis`, then `save_program`
+
+Common language IDs: `ARM:LE:32:Cortex`, `ARM:LE:32:v7`, `ARM:LE:32:v8-m`, `AARCH64:LE:64:v8A`, `MIPS:BE:32:default`, `MIPS:LE:32:default`, `RISCV:LE:32:RV32IMC`, `Xtensa:LE:32:default`, `tricore:LE:32:default`, `V850:LE:32:default`. The `*.ldefs` files under `Ghidra/Processors/` list the rest.
+
+Afterwards name peripherals from an SVD file, and mirror the startup code's `.data` copy from flash to RAM, since initialised pointers and command tables are otherwise missing.
+
+**Verify before going on.** Tools report success even when a load is wrong. Confirm that the function count is plausible for the size, strings have cross-references, the reset handler looks like startup code, calls land on function starts, and little of the output is `halt_baddata`. If not, revisit step 2.
 
 ## 4. Fingerprint the build
 
 Look for each of these, and separate what is proven from what is suggested:
 
-- **RTOS**: FreeRTOS, Zephyr, ThreadX/Azure RTOS, VxWorks, NuttX, RT-Thread, Mbed OS, embOS, uC/OS, QNX, or bare metal. Evidence includes version and assert strings, task names (`IDLE`, `Tmr Svc`), the shape of SVC/PendSV/SysTick handlers, and TCB layout. Find task creation calls and list each task's name, entry point, priority and stack size.
+- **RTOS**: FreeRTOS, Zephyr, ThreadX/Azure RTOS, VxWorks, NuttX, RT-Thread, Mbed OS, embOS, uC/OS, QNX, or bare metal. Evidence includes version and assert strings, task names (`IDLE`, `Tmr Svc`), the shape of SVC/PendSV/SysTick handlers, and TCB layout. Find task creation calls, or a static task table with `FindPointerTables.java`, and list each task's name, entry point, priority and stack size.
 - **SDK/HAL**: STM32Cube, ESP-IDF, nRF5/nRF Connect, MCUXpresso, SimpleLink, and similar.
 - **Libraries**: lwIP, mbedTLS, wolfSSL, OpenSSL, cJSON, nanopb, TinyUSB, LittleFS, FatFs, NimBLE, MQTT/CoAP/Modbus stacks. Look for version strings, source paths, error strings, and constants such as AES S-boxes, SHA initial values and CRC tables.
 - **Toolchain**: GCC, Clang/armclang, IAR, Keil, Green Hills, from `.comment` strings, startup code, library routines and prologue style. Include optimisation level, build paths and dates.
@@ -88,7 +97,7 @@ Save names, types and comments in the Ghidra project itself, not only in the rep
 ## firmware.md format
 
 1. **Images**: file, SHA-256, format, offsets, version
-2. **Load recipe**: exact command, language ID, base, memory map table, and the evidence for the base. Someone else must be able to reproduce the project from this
+2. **Load recipe**: exact command, language ID, base, memory map table, and the evidence for the base. Include the ghidra-mcp steps for blocks and entry points. Someone else must be able to reproduce the project from this
 3. **Load quality**: function count, checks passed, known gaps
 4. **Build fingerprint table**: component, version, confidence (confirmed/likely/guess), evidence with address or string
 5. **Tasks and entry points**
