@@ -1,12 +1,22 @@
 # Hardware and firmware research agents
 
-Three [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) that work as a pipeline. Each reads the previous one's report from `targets/<target>/`.
+[Claude Code subagents](https://code.claude.com/docs/en/sub-agents) that share a folder per target, `targets/<target>/`, and read each other's reports.
+
+The first three run in order:
 
 | Agent | Does | Writes |
 | --- | --- | --- |
 | `initial-target-analysis` | OSINT, datasheets, teardown, chip and debug header identification from board photos | `target.md`, `datasheets/`, `photos/` |
 | `firmware-analysis` | Loads firmware into Ghidra correctly; identifies RTOS, libraries and toolchain | `firmware.md`, `ghidra/` |
 | `attack-surface` | Finds inputs in Ghidra, recovers protocols, writes code that talks to the device | `attack-surface.md`, `client/` |
+
+Use these when you need them:
+
+| Agent | Does | Writes |
+| --- | --- | --- |
+| `emulation` | Runs functions, programs or whole systems without the device; tests findings and fuzzes parsers | `emulation.md`, `emulation/` |
+| `hardware-access` | Guides UART, JTAG/SWD and flash dumping at the bench; interprets measurements, captures and logs | `hardware.md`, `dumps/`, `captures/` |
+| `disclosure-report` | Checks the evidence and drafts a vendor report. Never sends anything | `disclosure/` |
 
 ## Use
 
@@ -16,15 +26,17 @@ Run Claude Code in this repository and mention an agent:
 @agent-initial-target-analysis Acme X100 router, hardware rev B. I own the device. Board photos are in targets/acme-x100/photos/
 @agent-firmware-analysis targets/acme-x100, image is firmware/x100_1.2.bin
 @agent-attack-surface targets/acme-x100, start with the UART console
+@agent-emulation targets/acme-x100, test finding 2 and fuzz the UDP parser
+@agent-disclosure-report targets/acme-x100, findings 1 and 2
 ```
 
-Subagents cannot ask questions mid-run; they list what they need at the end. For back-and-forth work such as going through board photos, make the agent the main conversation:
+Subagents cannot ask questions mid-run; they list what they need at the end. For back-and-forth work such as going through board photos or probing a board, make the agent the main conversation:
 
 ```bash
-claude --agent initial-target-analysis
+claude --agent hardware-access
 ```
 
-State whether you own the device or are authorised to test it. `attack-surface` will not touch live hardware until that is clear.
+State whether you own the device or are authorised to test it. `attack-surface` and `hardware-access` will not touch live hardware until that is clear.
 
 ## Setup
 
@@ -42,7 +54,7 @@ Start the server before Claude Code, then approve `ghidra-mcp` when asked; `.mcp
 
 ghidrasql is source-available, not open source: unmodified use is allowed, including commercially, but read its licence before changing it.
 
-Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick, `qemu-user-static`, and the Python packages `unicorn`, `capstone` and `pyelftools`.
+Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick, `qemu-user-static`, and the Python packages `unicorn`, `capstone` and `pyelftools`. `emulation` can also use `qemu-system`, Renode, `afl++` and `unicornafl`; `hardware-access` uses `sigrok-cli`, `openocd` and `flashrom`.
 
 ## Ghidra scripts
 

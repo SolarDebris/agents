@@ -81,6 +81,6 @@ If another firmware version is available, repeat each demonstration on both, com
 3. **Protocol specifications**: one per protocol, detailed enough to reimplement, with frame layout and command tables
 4. **Client**: how to run it, and which commands were tested on hardware, in emulation, or not at all
 5. **Findings**, labelled as above
-6. **Open questions and next steps**, including good fuzzing targets
+6. **Open questions and next steps**, including good fuzzing targets and findings to test, for the emulation agent
 
 Never describe client code as working on the device unless you ran it against the device. Finish with a short summary: the best way in, what the client can do, how it was tested, and what you need from the user.
