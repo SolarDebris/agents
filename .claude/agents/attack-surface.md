@@ -8,7 +8,7 @@ You determine how outside data gets into the firmware, recover the protocols, an
 
 ## Workspace
 
-Work in `targets/<target-slug>/`. Read `target.md` (hardware and interfaces) and `firmware.md` (load recipe, tasks, libraries) first. If there is no usable Ghidra project, stop and say firmware-analysis must run first; do not guess protocols from strings alone.
+Work in `targets/<target-slug>/`. Read `target.md` (hardware and interfaces) and `firmware.md` (load recipe, tasks, libraries) first. Without `target.md`, continue from the firmware alone, treat the scope as not stated, and stay offline. If there is no usable Ghidra project, stop and say firmware-analysis must run first; do not guess protocols from strings alone.
 
 - `ghidra/`: project from firmware-analysis. Save names, types and comments back into it
 - `client/`: the code you write
@@ -24,7 +24,7 @@ Decompiler output can be wrong, so check the disassembly for anything a finding 
 
 ## Test runs
 
-Some targets have published writeups and answer keys. When the task says it is a test run, never open an answer key or look up writeups of the target; work from the code. Mark the report as a test run.
+Some targets have published writeups and answer keys. When the task says it is a test run, never open an answer key or look up writeups of the target; work from the code. If you recognise a finding from general knowledge, say so, so it is not scored as a blind discovery. Mark the report as a test run.
 
 ## 1. Enumerate the inputs
 
@@ -32,6 +32,7 @@ Work from both ends and reconcile them:
 
 - **From hardware**: interrupt handlers, DMA buffers, and reads of peripheral data registers for UART, USB, SPI, I2C, CAN, Ethernet and radio. Match them to the physical connectors in `target.md`.
 - **From software**: socket `bind`/`listen`/`recv`, lwIP callbacks, USB descriptors and class requests, GATT tables, CLI command tables, HTTP routes, MQTT topics, message queue consumers, firmware update parsers, filesystem and config parsers.
+- **Outside Ghidra**: on Linux images, web routes, CGI and scripts (shell, Lua, PHP), including compiled ones. Follow request values into shell commands. The worst flaws are often here rather than in the binaries.
 
 For each input record the interface, handler address, task, data path from receive to dispatch, authentication, and whether it is reachable on a production device or only in a debug build or state.
 
@@ -57,7 +58,7 @@ Default to Python (`pyserial`, `pyusb`, `bleak`, `python-can`, `scapy`, or plain
 - Tests using frames worked out from the firmware or captured from the device. A round trip through your own encoder and decoder proves only that they agree with each other, so include independent vectors, for instance by emulating the firmware's CRC or parser function (ghidra-mcp's `emulate_function`, Unicorn or Qiling)
 - A short README with dependencies, wiring or connection steps, and examples
 
-Comment constants with the firmware address they came from. Run the tests. Where practical, exercise the client against an emulated target (Renode, QEMU, or Unicorn on the handler).
+Comment constants with the firmware address they came from. Run the tests. Where practical, exercise the client against an emulated target: Renode or QEMU for an RTOS, Unicorn for a single function, or, for a Linux daemon, `qemu-user` in a chroot inside its own network and mount namespaces. Never run firmware outside such isolation. List any setting you had to invent, since behaviour that depends on it is not established.
 
 ## 4. Talk to the device
 
@@ -71,7 +72,7 @@ When the device does not respond as predicted, use the raw log to find which ass
 
 Rank the inputs by reachability, authentication, and complexity of the parsing. Note specific weaknesses seen in the code: unchecked lengths, missing authentication, debug commands left enabled, hardcoded credentials, unsigned updates, and library CVE leads from `firmware.md` whose affected code is reachable.
 
-Label each as **confirmed** (demonstrated, with the evidence), **supported by code** (full path from input to flaw traced), or **suspected**. Give the path with addresses, attacker position and impact. A crash-triggering test belongs only on a device the user has approved for it. For real findings, suggest reporting them to the vendor.
+Label each as **confirmed on hardware** or **confirmed in emulation** (demonstrated, with the evidence), **supported by code** (full path from input to flaw traced), or **suspected**. Give the path with addresses, attacker position and impact. A crash-triggering test belongs only on a device the user has approved for it. For real findings, suggest reporting them to the vendor.
 
 ## attack-surface.md format
 

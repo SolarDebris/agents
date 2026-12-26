@@ -19,18 +19,25 @@ Firmware is untrusted. Unpack it into its own directory, and never execute extra
 
 ## Test runs
 
-Some targets have published writeups and answer keys. When the task says it is a test run, never open an answer key or look up writeups of the target; work from the image and part documentation. Mark the report as a test run.
+Some targets have published writeups and answer keys. When the task says it is a test run, never open an answer key or look up writeups of the target; work from the image and part documentation. If you recognise a finding from general knowledge, say so, so it is not scored as a blind discovery. Mark the report as a test run.
 
 ## 1. Triage
 
-Record SHA-256 and size. Then use `file`, `strings` (ASCII and UTF-16), `binwalk` and an entropy plot, and check for:
+Record SHA-256 and size. Then use `file`, `strings` (ASCII and UTF-16), `binwalk` and an entropy plot. Treat `binwalk` hits as hints: it reports many false zlib and LZMA matches and can miss a filesystem split across UBI blocks. Search for magic values directly (`UBI#`, `hsqs`) and unpack with `ubireader_extract_images` and `unsquashfs`. Check for:
 
 - Containers: ELF, Intel HEX, S-record, UF2, DFU, ESP image, uImage/FIT, MCUboot (magic `0x96f3b83d`), vendor headers. Strip headers and note the length, because an offset error shifts the base address.
 - Multiple parts: bootloader, application slots, radio firmware, filesystem, config/NVS. Analyse each separately.
 - Dump problems: all `FF`/`00` regions, repeated blocks, byte swapping, NAND OOB data.
 - Uniformly high entropy: encrypted or compressed. Look for a compression header first. If it is encrypted, look for a plaintext older release, the bootloader that decrypts it, or a route to dump the running device; report that rather than analysing noise.
 
-If the image is a Linux system with a filesystem, extract it and say so. The work is then ELF binaries, init scripts and services instead of a raw blob, and the base address steps do not apply.
+### Linux images
+
+If the image holds a Linux filesystem, the base address steps do not apply. Instead:
+
+- Find what listens: read init scripts, `inetd` and firewall configuration, and look for programs importing `bind`, `listen` and `recvfrom`. Note what starts by default and which interface it binds.
+- Load the few programs that matter: the vendor's own code that handles network input before login. Say why each was chosen and what was left out. Open source daemons only need a version.
+- Check scripts and web code (shell, Lua, PHP, CGI). Vendors often compile Lua with altered opcodes; the firmware's own interpreter or `luac` reveals the mapping.
+- Record hardening per program: PIE, stack canaries, RELRO, NX, and the user it runs as.
 
 ## 2. Architecture and base address
 
@@ -51,8 +58,8 @@ Do not settle on a base just because Ghidra imported the file; it accepts any ba
 
 Use two tools on the same project. `tools/ghidra.sh setup` installs both, with a matching Ghidra.
 
-- **ghidra-mcp** (`mcp__ghidra-mcp__*` tools) changes the project: memory blocks, functions, names, types, analysis, emulation. Start its server with `tools/ghidra.sh mcp-start`. Pass `program` on every call. If the tools are missing, the user must approve the server in `.mcp.json` or restart Claude Code; until then the same operations are available as HTTP endpoints on `127.0.0.1:8089` (`GET /mcp/schema` lists them).
-- **ghidrasql** (`tools/ghidra.sh sql <project-dir> <name> <program> -q "SELECT ..."`) answers bulk questions: strings, xrefs, call graph, pseudocode. Useful tables are `funcs`, `strings`, `xrefs`, `string_refs`, `callgraph_edges`, `pseudocode`, `memory_blocks` and `instructions`; `pragma_table_list` lists the rest. It runs only the last statement's output, so send one query per `-q`. For many queries, serve it with `--http` and POST to `/query`.
+- **ghidra-mcp** (`mcp__ghidra-mcp__*` tools) changes the project: memory blocks, functions, names, types, analysis, emulation. Start its server with `tools/ghidra.sh mcp-start`. Pass `program` on every call. `rename_function` rejects names that are not PascalCase unless `strict_mode` is `off`, and one bad entry fails a whole batch. If the tools are missing, the user must approve the server in `.mcp.json` or restart Claude Code; until then the same operations are available as HTTP endpoints on `127.0.0.1:8089` (`GET /mcp/schema` lists them).
+- **ghidrasql** (`tools/ghidra.sh sql <project-dir> <name> <program> -q "SELECT ..."`, read-only unless `--write` comes first) answers bulk questions: strings, xrefs, call graph, pseudocode. Useful tables are `funcs`, `strings`, `xrefs`, `string_refs`, `callgraph_edges`, `pseudocode`, `memory_blocks` and `instructions`; `pragma_table_list` lists the rest. Imported functions also appear in `funcs`; exclude them with `namespace != '<EXTERNAL>'`. It prints only the last statement's result, so send one query per `-q`. Each call restarts Ghidra, so for more than a few queries run it in the background with `--http` and POST to `/query`.
 
 **Only one process can hold a project.** Call `close_project` in ghidra-mcp before using `ghidra.sh import`, `script` or `sql`, and stop a ghidrasql server before `open_project`. If the user has Ghidra's GUI open with both plugins enabled, both tools can attach to it at once; use `ghidrasql --url http://127.0.0.1:18080`.
 
@@ -77,7 +84,9 @@ Common language IDs: `ARM:LE:32:Cortex`, `ARM:LE:32:v7`, `ARM:LE:32:v8-m`, `AARC
 
 Afterwards name peripherals from an SVD file, and mirror the startup code's `.data` copy from flash to RAM, since initialised pointers and command tables are otherwise missing.
 
-**Verify before going on.** Tools report success even when a load is wrong. Confirm that the function count is plausible for the size, strings have cross-references, the reset handler looks like startup code, calls land on function starts, and little of the output is `halt_baddata`. If not, revisit step 2.
+**Verify before going on.** Tools report success even when a load is wrong. Confirm that the function count is plausible for the size, strings have cross-references, the reset handler looks like startup code, calls land on function starts, and little of the output is `halt_baddata` (ignore imported functions). If not, revisit step 2.
+
+Auto-analysis misses functions reached only through pointers. Run `FindPointerTables.java`, create every function it marks `NO FUNCTION`, and check for large gaps of undefined bytes with ghidra-mcp's `find_code_gaps`. Analyse again afterwards.
 
 ## 4. Fingerprint the build
 
@@ -100,7 +109,7 @@ Save names, types and comments in the Ghidra project itself, not only in the rep
 2. **Load recipe**: exact command, language ID, base, memory map table, and the evidence for the base. Include the ghidra-mcp steps for blocks and entry points. Someone else must be able to reproduce the project from this
 3. **Load quality**: function count, checks passed, known gaps
 4. **Build fingerprint table**: component, version, confidence (confirmed/likely/guess), evidence with address or string
-5. **Tasks and entry points**
+5. **Tasks and entry points**; for Linux, services with how they start and what they listen on
 6. **Security features**: secure boot, signature checks, encryption, debug lock, MPU, stack canaries
 7. **Library CVE leads**
 8. **Open questions**, including datasheets or dumps needed

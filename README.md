@@ -42,7 +42,7 @@ Start the server before Claude Code, then approve `ghidra-mcp` when asked; `.mcp
 
 ghidrasql is source-available, not open source: unmodified use is allowed, including commercially, but read its licence before changing it.
 
-Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick and Python 3.
+Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick, `qemu-user-static`, and the Python packages `unicorn`, `capstone` and `pyelftools`.
 
 ## Ghidra scripts
 

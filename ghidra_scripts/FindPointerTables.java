@@ -2,6 +2,7 @@
 // dispatch, RTOS task lists, driver tables. Works on any architecture, after analysis.
 // A table is a run of equally spaced records whose same column always points at code. It is
 // reported when another column holds string pointers or distinct small integers (IDs).
+// Rows marked NO FUNCTION point at code that analysis missed: create those functions.
 // Args: [minRows] [maxRecordWords]   defaults 4 and 16
 //@category Firmware
 import ghidra.app.script.GhidraScript;
@@ -12,6 +13,7 @@ import ghidra.program.model.mem.MemoryBlock;
 import java.util.*;
 
 public class FindPointerTables extends GhidraScript {
+    private static final int MAX_GAP = 3;
     private int width;
     private boolean big;
     private List<MemoryBlock> blocks = new ArrayList<>();
@@ -49,6 +51,20 @@ public class FindPointerTables extends GhidraScript {
         while (data != null) {
             if (data.getDataType().getName().startsWith("Elf")) return true;
             data = data.getParent();
+        }
+        return false;
+    }
+
+    // A pointer into executable memory where nothing is defined that rules out a function.
+    private boolean undefinedCode(long v) {
+        if (v == 0) return false;
+        for (MemoryBlock b : blocks) {
+            long o = v - b.getStart().getOffset();
+            if (o < 0 || o >= b.getSize()) continue;
+            Address a = b.getStart().add(o & ~1L);
+            return b.isExecute() && getFunctionContaining(a) == null && currentProgram.getListing().getDefinedDataContaining(a) == null
+                && stringAt(v) == null
+                && (getInstructionContaining(a) == null || getInstructionAt(a) != null);
         }
         return false;
     }
@@ -99,8 +115,19 @@ public class FindPointerTables extends GhidraScript {
                 boolean bestStrings = false;
                 for (int stride = 2; stride <= maxWords; stride++) {
                     int rows = 1;
-                    while (w + rows * stride < count && code.get(w + rows * stride)
-                        && !used.get(w + rows * stride)) rows++;
+                    while (true) {
+                        int next = w + rows * stride;
+                        if (next >= count || used.get(next)) break;
+                        // Step over a few missed functions if the table clearly continues after them.
+                        int gap = 0;
+                        while (gap <= MAX_GAP && next + gap * stride < count && !code.get(next + gap * stride)
+                            && !used.get(next + gap * stride)
+                            && undefinedCode(word(d, next + gap * stride))) gap++;
+                        int resume = next + gap * stride;
+                        if (gap > MAX_GAP || resume >= count || !code.get(resume) || used.get(resume)) break;
+                        rows += gap;
+                        rows++;
+                    }
                     if (rows < minRows) continue;
                     // The record may start before the function pointer column.
                     for (int col = w - stride + 1; col < w + stride; col++) {
@@ -137,7 +164,7 @@ public class FindPointerTables extends GhidraScript {
                     long target = word(d, w + r * bestStride);
                     String name = stringAt(key);
                     println(String.format("  %s -> 0x%x %s", name != null ? "\"" + name + "\"" : "0x" + Long.toHexString(key),
-                        target, codeAt(target).getName()));
+                        target, codeAt(target) != null ? codeAt(target).getName() : "NO FUNCTION"));
                 }
             }
         }

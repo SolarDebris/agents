@@ -23,8 +23,9 @@ Usage: tools/ghidra.sh COMMAND
                             Import without analysis, so memory and entry points can be fixed first
   script PROJECT_DIR NAME PROGRAM SCRIPT.java [args]
                             Run a script from ghidra_scripts/ read-only on an imported program
-  sql PROJECT_DIR NAME PROGRAM [ghidrasql options]
-                            Run ghidrasql on a program, e.g. -q "SELECT ..." or --http
+  sql [--write] PROJECT_DIR NAME PROGRAM [ghidrasql options]
+                            Run ghidrasql on a program, e.g. -q "SELECT ..." or --http.
+                            Read-only unless --write is given. With -q, prints only JSON rows
   mcp-start | mcp-stop | mcp-status
                             Control the headless ghidra-mcp server on 127.0.0.1
 Only one process can hold a project: close it in ghidra-mcp before import, script or sql.
@@ -121,14 +122,33 @@ case "$command" in
         (( $# >= 4 )) || { usage >&2; exit 2; }
         load_env
         dir="$(project_dir "$1")"; name="$2"; program="$3"; shift 3
+        log="$(mktemp)"
         "$GHIDRA_INSTALL_DIR/support/analyzeHeadless" "$dir" "$name" -process "$program" -noanalysis \
-            -readOnly -scriptPath "$repo/ghidra_scripts" -postScript "$@" ;;
+            -readOnly -scriptPath "$repo/ghidra_scripts" -postScript "$@" >"$log" 2>&1 || true
+        # analyzeHeadless exits 0 even when the script fails, so judge by its output.
+        if grep -q "^INFO  $1> " "$log"; then
+            sed -n "s/^INFO  $1> \(.*\) (GhidraScript) *$/\1/p" "$log"
+        fi
+        if grep -qE '^ERROR|SCRIPT ERROR|Exception:' "$log" || ! grep -q "^INFO  $1> " "$log"; then
+            grep -E '^ERROR|Exception|error:' "$log" | head -n 20 >&2; rm -f "$log"; die "$1 failed"
+        fi
+        rm -f "$log" ;;
     sql)
+        mode=(--readonly)
+        if [[ "${1:-}" == --write ]]; then mode=(); shift; fi
         (( $# >= 3 )) || { usage >&2; exit 2; }
         load_env
         dir="$(project_dir "$1")"; name="$2"; program="/${3#/}"; shift 3
-        ghidrasql --ghidra "$GHIDRA_INSTALL_DIR" --project "$dir" --project-name "$name" \
-            --program "$program" --no-analyze "$@" ;;
+        run=(ghidrasql --ghidra "$GHIDRA_INSTALL_DIR" --project "$dir" --project-name "$name"
+            --program "$program" --no-analyze "${mode[@]}" "$@")
+        if [[ " $* " == *" -q "* ]]; then
+            # Ghidra logs to stdout too, so keep only the result.
+            log="$(mktemp)"
+            if "${run[@]}" --format json >"$log" 2>&1 && grep '^{' "$log"; then rm -f "$log"
+            else grep -vE '^(INFO|WARN|Picked up|openjdk|OpenJDK) ?|^ +/' "$log" | tail -n 10 >&2 || true; rm -f "$log"; die "query failed"; fi
+        else
+            "${run[@]}"
+        fi ;;
     mcp-start) mcp_start ;;
     mcp-stop) mcp_stop ;;
     mcp-status) curl -sf "http://127.0.0.1:$port/check_connection" || die "not running on port $port"; echo ;;
