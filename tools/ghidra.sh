@@ -155,7 +155,10 @@ case "$command" in
                 grep '^{' "$log" 2>/dev/null || true; rm -f "$log"
             else grep -vE '^(INFO|WARN|Picked up|openjdk|OpenJDK) ?|^ +/' "$log" | tail -n 10 >&2 || true; rm -f "$log"; die "query failed"; fi
         else
-            "${run[@]}"
+            # Ghidra runs in its own process group, so stop the whole session, or the project stays locked.
+            setsid "${run[@]}" <&0 & pid=$!
+            trap 'pkill -TERM -s "$pid"; wait "$pid" 2>/dev/null; exit 143' TERM INT HUP
+            wait "$pid"
         fi ;;
     mcp-start) mcp_start ;;
     mcp-stop) mcp_stop ;;

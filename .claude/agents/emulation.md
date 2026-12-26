@@ -57,7 +57,12 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 **qemu-user**
 
 - Use the interpreter that matches the CPU and endianness, and run inside the extracted root filesystem.
-- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Start with `env -i`, so host variables do not leak in.
+- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Many router programs have a non-zero ABI version in ELF byte 8, which the usual masks reject with "Exec format error", so mask out bytes 7 and 8. For big-endian MIPS:
+
+  ```sh
+  printf '%s' ':mipsbe:M::\x7fELF\x01\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff:/usr/bin/qemu-mips-static:F' > /proc/sys/fs/binfmt_misc/register
+  ```
+- Start with `env -i`, so host variables do not leak in.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
 - Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults.
 
@@ -81,7 +86,7 @@ For each finding, state what would show it is true and what would show it is fal
 
 Check that the path is live too: the service is enabled by default, its thread is actually started, and nothing earlier rejects the input.
 
-**Is it really fixed?** An old attack that stops working is not proof. Compare the code, find the change that stops it, and check that a harmless input still reaches the same place. If the input is still not cleaned, follow it to the next place it is used, setting up the state needed to get there.
+**Is it really fixed?** An old attack that stops working is not proof. Compare the code, find the change that stops it, and check that a harmless input still reaches the same place. If the input is still not cleaned, follow it to the next place it is used, setting up the state needed to get there. Settings that the device creates at first boot, such as `/etc/config/wireless`, are often missing from the image, and code that stops early for lack of them looks fixed. Run the same harmless input as a positive control on **every** build, since a new build may also be stricter about the packet format.
 
 **If a finding is wrong as worded**, say so, then look at the code next to it: the real flaw may be in a neighbouring path. Report that as a new lead.
 
