@@ -4,7 +4,8 @@
 // chance. Import the image raw at any address, without analysis, then run this.
 // Uses the program's endianness and pointer size, so import with the right language.
 // Tries alignments 0x1000, 0x100 and 0x10 in turn and stops at the first STRONG result, since
-// a small header or vector area often leaves the base unaligned. The last line is the verdict.
+// a small header or vector area often leaves the base unaligned. The last line is the verdict:
+// a base, a probable base to confirm, or none.
 // Args: [alignment]   try only this alignment.
 //@category Firmware
 import ghidra.app.script.GhidraScript;
@@ -92,15 +93,30 @@ public class FindBaseAddress extends GhidraScript {
             return;
         }
 
+        // A base that stays first at every alignment, well clear of the next, is usually right even
+        // below the STRONG margin. Code that looks like pointers can prop up the runner-up.
+        Set<Long> leaders = new HashSet<>();
+        boolean clear = true;
         for (long align : aligns) {
             if (vote(align, words, strings, data.length, limit)) return;
+            leaders.add(leader);
+            clear &= leaderMargin >= 2 && leaderHits >= 100;
+        }
+        if (clear && leaders.size() == 1) {
+            println(String.format("FindBaseAddress: VERDICT probable base 0x%x. Confirm it before use: load"
+                + " there, analyze, and check that code references land on the starts of strings.", leader));
+            return;
         }
         println("FindBaseAddress: VERDICT no trustworthy base. Do not use the values above. Check the"
             + " processor and endianness, strip headers, split the image, or decompress it.");
     }
 
+    private long leader = -1, leaderHits;
+    private double leaderMargin;
+
     private boolean vote(long align, long[] words, List<Integer> strings, int length, long limit) throws Exception {
         println(String.format("FindBaseAddress: alignment 0x%x", align));
+        leader = -1; leaderHits = 0; leaderMargin = 0;
         // Sample strings so the number of votes stays bounded, then rescore with all of them.
         List<Integer> sample = new ArrayList<>(strings);
         Collections.shuffle(sample, new Random(1));
@@ -146,6 +162,7 @@ public class FindBaseAddress extends GhidraScript {
                 c[0], c[1], 100.0 * c[1] / strings.size()));
         }
         double margin = top.size() > 1 ? (double) top.get(0)[1] / Math.max(1, top.get(1)[1]) : 99;
+        leader = top.get(0)[0]; leaderHits = top.get(0)[1]; leaderMargin = margin;
         boolean strong = margin >= 3 && top.get(0)[1] >= 20;
         println(String.format("FindBaseAddress: best is %.1fx the runner-up: %s", margin, strong ? "STRONG" : "WEAK"));
         if (strong) println(String.format("FindBaseAddress: VERDICT base 0x%x", top.get(0)[0]));
