@@ -39,8 +39,8 @@ Go back to the code, harness or log for each finding instead of trusting the ear
 
 Then decide:
 
-- **Report**: confirmed, or supported by a full code path with nothing important assumed
-- **Hold**: name the one test that would settle it, and the agent or bench step to do it
+- **Report**: confirmed on hardware; or confirmed in emulation on the latest firmware, with nothing important invented, by a harness that has also reproduced published bugs on that device and shown a published fix working. List those known bugs in `review.md`
+- **Hold**: everything else that may be real, including findings from code alone. Name the one test that would settle it, and the agent or bench step to do it
 - **Drop**: already fixed in the latest version, not a security problem, or disproved
 
 If the latest firmware was not checked, that is the first gap to close, because vendors ask it first. A demonstration that stopped working is not proof of a fix.
