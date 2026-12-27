@@ -26,6 +26,7 @@ Usage: tools/ghidra.sh COMMAND
                             from ghidra_scripts/; a path runs any other script
   sql [--write] PROJECT_DIR NAME PROGRAM [ghidrasql options]
                             Run ghidrasql on a program, e.g. -q "SELECT ..." or --http.
+                            Rows are in .rows with -q, but in .results[0].rows with --http.
                             Read-only unless --write is given. With -q, prints only JSON rows
   mcp-start | mcp-stop | mcp-status
                             Control the headless ghidra-mcp server on 127.0.0.1

@@ -48,8 +48,11 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - ARM Thumb: set bit 0 of the start address.
 - MIPS: Unicorn translates addresses. `0x80000000`-`0xbfffffff` reach physical memory with the top three bits removed, so map and write at `address & 0x1fffffff` while still calling the original address. Otherwise the first fetch fails as unmapped. Pick a CPU model that matches the core.
 - **MIPS hooks**: memory hooks take the physical address, so a range given as `0x8...` never fires. Worse, a memory hook that fires on a load or store in a branch delay slot makes Unicorn loop or stop at PC 0 with interrupt 20, which looks like a firmware crash. Use guard pages, canaries and checks at function return instead.
+- MIPS addresses from `0xc0000000` up go through the TLB. Write real entries by running `mtc0` and `tlbwi` first. Keep your return address and stub code in `0x80000000`-`0x9fffffff`, which needs no TLB.
+- MIPS16 programs call imports through MIPS16 stubs in the PLT. Do not overwrite those with 32-bit code; put your stub addresses in the GOT slots instead.
+- If Unicorn itself crashes on a long block without branches, such as an unrolled hash, add a code hook that does nothing over that range.
 - After adding a hook to a machine that has already run, call `ctl_flush_tb()`, or old code may skip it.
-- Start each case from a clean snapshot of memory and registers. State left from the previous case creates false results. Check that a memory dump is not all zeros before using it: some QEMU boards return that without an error.
+- Start each case from a clean snapshot of memory and registers. After a fault, build a new machine: CPU mode flags survive and make later valid cases fail. State left from the previous case creates false results. Check that a memory dump is not all zeros before using it: some QEMU boards return that without an error.
 - Let errors in your own Python hooks stop the run. Caught and logged as guest faults, they hide a broken harness.
 - Stub hardware access, the RTOS and logging with hooks. Keep a list of every stub and what it returns. **A stub must not hide the thing you are testing.** If the question is whether a service starts, record thread resume as well as create, or run the real scheduler.
 - Do not name a helper script after a Python module (`dis.py`, `code.py`); it breaks other imports.
