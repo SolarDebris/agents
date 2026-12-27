@@ -46,7 +46,7 @@ Then decide:
 
 If the latest firmware was not checked, that is the first gap to close, because vendors ask it first. A demonstration that stopped working is not proof of a fix.
 
-Write one report per chain, and leave out bugs that are not part of it: maintainers have limited time. If a single bug gives full control by itself, ask the user whether to report it. Do not split one root cause into several reports.
+Write one report per chain, and leave out bugs that are not part of it: maintainers have limited time. A chain needs at least two separate bugs. A single bug does not qualify, even if it gives full control by itself; hold it. Do not split one root cause into several reports.
 
 ## 2. Find where to send it
 
