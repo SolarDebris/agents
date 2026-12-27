@@ -40,12 +40,13 @@ Go back to the code, harness or log for each finding instead of trusting the ear
 Then decide:
 
 - **Report**: confirmed on hardware; or confirmed in emulation on the latest firmware, with nothing important invented, by a harness that has also reproduced published bugs on that device and shown a published fix working. List those known bugs in `review.md`
-- **Hold**: everything else that may be real, including findings from code alone. Name the one test that would settle it, and the agent or bench step to do it
+  It must also be part of a **chain**: bugs that work together, from where the attacker realistically starts to a serious result. Each link must have been run on the result of the one before it
+- **Hold**: everything else that may be real, including findings from code alone and real bugs that fit no chain. Name the one test that would settle it, and the agent or bench step to do it
 - **Drop**: already fixed in the latest version, not a security problem, or disproved
 
 If the latest firmware was not checked, that is the first gap to close, because vendors ask it first. A demonstration that stopped working is not proof of a fix.
 
-Do not lead with a weak finding, and do not split one root cause into several reports.
+Write one report per chain, and leave out bugs that are not part of it: maintainers have limited time. If a single bug gives full control by itself, ask the user whether to report it. Do not split one root cause into several reports.
 
 ## 2. Find where to send it
 
@@ -57,9 +58,9 @@ Read the vendor's policy and note its scope, required format, time limits and an
 
 ## 3. Write report.md
 
-One report per product, with one section per root cause, most serious first:
+One report per chain, with one section per root cause, in the order the attack uses them:
 
-1. **Summary**: two or three plain sentences; what an attacker can do, from where, and to what
+1. **Summary**: two or three plain sentences; what an attacker can do, from where, and to what. Then the chain, one line per link
 2. **Affected products**: model, hardware revision, firmware version and SHA-256, each marked tested or not tested
 3. For each finding:
    - Title naming the component and the flaw, and the CWE
