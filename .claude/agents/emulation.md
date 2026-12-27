@@ -20,7 +20,8 @@ Search the Ghidra project with `tools/ghidra.sh sql targets/<slug>/ghidra <slug>
 - Never run a firmware program directly on the host. Use Unicorn, a full-system emulator, or `qemu-user` in a chroot inside its own user, network, mount, PID and IPC namespaces, as an unprivileged user where possible. `qemu-user` alone is not isolation: it passes system calls to the host.
 - Give emulated systems no route to the internet or the local network.
 - Limit every run: time, memory, and disk. Emulator trace logs can grow by gigabytes, so cap them. Leave at least one CPU core free. Fuzz for as long as the user asked, otherwise 10 minutes per target.
-- Stop only processes you started, by their ID. Identify processes by ID and command line; never print their environments, which can hold credentials.
+- Stop only processes you started, by their ID. Identify processes by ID and command line; never print their environments, which can hold credentials. Make each harness stop its emulator on every exit, including errors and timeouts.
+- With `unshare --pid`, add `--mount-proc`. Without it, a process listing inside the run shows everything on the host.
 
 ## Test runs
 
@@ -66,11 +67,14 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
   printf '%s' ':mipsbe:M::\x7fELF\x01\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff:/usr/bin/qemu-mips-static:F' > /proc/sys/fs/binfmt_misc/register
   ```
 - Start with `env -i`, so host variables do not leak in.
+- MIPS: `qemu-user` stops with SIGBUS on unaligned loads and stores, which the device's kernel would carry out. Fix them up from gdb, and count them. It also refuses the threads of old C libraries (LinuxThreads): `clone()` fails, so jump to the worker function yourself and say that no other thread runs.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
 - Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults.
 
 **Renode or QEMU system**
 
+- Xtensa without a matching board: `qemu-system-xtensa -M sim -cpu de233_fpu -m 1200M` has register windows and runs ESP32 code. With less memory, ESP32 addresses are missing. It has 32 address registers, the ESP32 has 64, so registers reach the stack sooner. `qemu-user` cannot be used: it stops at 1 GB of addresses.
+- Write memory through the gdb stub in pieces of 1 KB or less; larger writes can hang it.
 - Use an existing board description where there is one. Model a missing peripheral only as far as the firmware polls it.
 
 ## 3. Prove the harness before trusting it
@@ -85,7 +89,7 @@ If the known answer fails, fix the harness. Do not go on, and do not spend fuzzi
 
 ## 4. Test findings
 
-For each finding, state what would show it is true and what would show it is false, then run both. Enter as close as possible to where outside data arrives: calling a vulnerable function directly with bad arguments shows what the function does, not that an attacker can reach it. Show the checks on the way as well, or say which you skipped.
+For each finding, state what would show it is true and what would show it is false, then run both. Check the facts in the notes that you repeat, such as port numbers and defaults, against the code, and correct them in your report. Enter as close as possible to where outside data arrives: calling a vulnerable function directly with bad arguments shows what the function does, not that an attacker can reach it. Show the checks on the way as well, or say which you skipped.
 
 Check that the path is live too: the service is enabled by default, its thread is actually started, and nothing earlier rejects the input.
 
@@ -106,7 +110,7 @@ Check that the path is live too: the service is enabled by default, its thread i
 Pick parsers that are reachable, take a length or nested structure from outside, and run without hardware. For each:
 
 - Seeds: valid messages from the protocol notes or captures. Compute checksums in the harness so inputs get past them. Include mutations that lengthen lists, strings and nesting, and that set length fields to 0, the maximum and values that are negative when signed.
-- Engine: AFL++ in QEMU mode for Linux programs, `unicornafl` for bare code. Check that they are installed (`afl-qemu-trace`). Otherwise a simple mutation loop in Python with a coverage hook is fine for a small parser.
+- Engine: AFL++ in QEMU mode for Linux programs, `unicornafl` for bare code. Check that they are installed (`afl-qemu-trace`). Otherwise a simple mutation loop in Python with a coverage hook is fine for a small parser. For a CPU neither supports, one-shot breakpoints on each block, set through the gdb stub, give coverage.
 - Confirm that coverage grows, and that **the fuzzer itself finds** a planted or known bug from ordinary seeds. Showing that the detector fires on a hand-made input is not enough. If neither works, call the result a smoke test.
 - Say what the detector cannot see, such as silent corruption in a whole-system run.
 - Afterwards group crashes by cause, minimise one of each, and trace each to a line of code.
@@ -121,7 +125,7 @@ Report time, executions, coverage and crashes. "No crashes" is a result only wit
 - **Not reproduced**: say why, and whether that counts against the finding
 - **Disproved**: the code cannot do what was claimed; give the evidence
 
-For a claim that something is fixed, use **fix holds**, **fix incomplete** or **not settled**.
+For a claim that something is fixed, use **fix holds**, **fix holds, related defect left**, **fix incomplete** or **not settled**.
 
 Never call something confirmed on hardware. Update the labels in `attack-surface.md` for findings you tested, and keep the original wording beside any you downgrade.
 

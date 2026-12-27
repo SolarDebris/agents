@@ -148,18 +148,21 @@ case "$command" in
         dir="$(project_dir "$1")"; name="$2"; program="/${3#/}"; shift 3
         run=(ghidrasql --ghidra "$GHIDRA_INSTALL_DIR" --project "$dir" --project-name "$name"
             --program "$program" --no-analyze "${mode[@]}" "$@")
+        # Ghidra runs in its own process group, so stop the whole session, or the project stays locked.
+        run_session() {
+            setsid "${run[@]}" "$@" <&0 & pid=$!
+            trap 'pkill -TERM -s "$pid"; wait "$pid" 2>/dev/null; rm -f "${log:-}"; exit 143' TERM INT HUP
+            wait "$pid"
+        }
         if [[ " $* " == *" -q "* ]]; then
             # Ghidra logs to stdout too, so keep only the result.
             log="$(mktemp)"
-            if "${run[@]}" --format json >"$log" 2>&1 && grep -q '^{' "$log"; then
+            if run_session --format json >"$log" 2>&1 && grep -q '^{' "$log"; then
                 # A reader such as head may close the pipe early; that is not a failed query.
                 grep '^{' "$log" 2>/dev/null || true; rm -f "$log"
             else grep -vE '^(INFO|WARN|Picked up|openjdk|OpenJDK) ?|^ +/' "$log" | tail -n 10 >&2 || true; rm -f "$log"; die "query failed"; fi
         else
-            # Ghidra runs in its own process group, so stop the whole session, or the project stays locked.
-            setsid "${run[@]}" <&0 & pid=$!
-            trap 'pkill -TERM -s "$pid"; wait "$pid" 2>/dev/null; exit 143' TERM INT HUP
-            wait "$pid"
+            run_session
         fi ;;
     mcp-start) mcp_start ;;
     mcp-stop) mcp_stop ;;
