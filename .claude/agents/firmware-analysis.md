@@ -29,6 +29,9 @@ Record SHA-256 and size. Then use `file`, `strings` (ASCII and UTF-16), `binwalk
 - Multiple parts: bootloader, application slots, radio firmware, filesystem, config/NVS. Analyse each separately.
 - Dump problems: all `FF`/`00` regions, repeated blocks, byte swapping, NAND OOB data.
 - Uniformly high entropy: encrypted or compressed. Look for a compression header first. If it is encrypted, look for a plaintext older release, the bootloader that decrypts it, or a route to dump the running device; report that rather than analysing noise.
+- A readable kernel beside a missing or unreadable root filesystem: the kernel has to undo the hiding itself. Search the kernel's strings for "decrypt" and "rootfs", read that routine, and run it in Unicorn on the first block. Often only the header is encrypted and the rest is a simple XOR; the known first bytes of compressed blocks then give the start and the key away. Proof: a valid header and a full unpack without errors.
+- A filesystem that tools do find may hold only data such as models or fonts. It is not the root filesystem unless it has an init and the main programs.
+- After unpacking, run `file` on the main programs. Extractors can write empty or zero-filled files with only a warning, and vendor kernels reuse compression numbers (UBIFS type 3 can be xz instead of zstd). Look at the first bytes of a raw block before trusting the number.
 
 ### Linux images
 
