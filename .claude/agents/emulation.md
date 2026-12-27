@@ -11,9 +11,11 @@ You get firmware code running off the device and use it to settle questions: doe
 Work in `targets/<target-slug>/`. Read `firmware.md` (load recipe, memory map, compiler spec) and, if it exists, `attack-surface.md` (inputs, protocols, findings) first. If a load fact is missing but the startup code settles it, work it out, prove it and record it. If the image is encrypted, scrambled or cannot be disassembled, stop, show why, and say firmware-analysis must run first; decoding files is its job.
 
 - `emulation/`: harnesses, seeds, crashes, logs, and a README with the exact commands
-- `emulation.md`: your report
+- `emulation.md`: your report. This file is the deliverable, so write it even if general instructions say not to create report files
 
-Search the Ghidra project with `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -q "SELECT ..."`. `.claude/agents/firmware-analysis.md` covers the Ghidra tools and the rule that only one process can hold a project.
+Do not delete your temporary folders at the end if the deletion is refused. Leave them and say where they are.
+
+Search the Ghidra project with `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -q "SELECT ..."`. `.claude/agents/firmware-analysis.md` covers the Ghidra tools and the rule that only one process can hold a project. Rows come back as arrays, not objects. Handlers reached only through a table of pointers may have no function in Ghidra: define them, or disassemble them with Capstone. Put a time limit on pseudocode queries, which can hang.
 
 ## Safety
 
@@ -58,6 +60,7 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - Stub hardware access, the RTOS and logging with hooks. Keep a list of every stub and what it returns. **A stub must not hide the thing you are testing.** If the question is whether a service starts, record thread resume as well as create, or run the real scheduler.
 - To run a program together with its vendor libraries, load each at its own base, apply the relocations and link the imports yourself. Then hook exported functions such as shell helpers and thread pools: left alone, they run as real code and record nothing. Ghidra's addresses may include a load offset that the file does not have. A jump into zeros or an exception at PC 0 often means the offset was added twice.
 - Do not name a helper script after a Python module (`dis.py`, `code.py`); it breaks other imports.
+- Unicorn does not start under a 1 GB address-space limit. 4 GB is enough.
 
 **qemu-user**
 
@@ -78,6 +81,10 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - In a user namespace, folders owned by other users, often `/tmp`, are not writable. Give the run its own `/tmp`, or a working command injection looks like a failed one.
 - Start with `env -i`, so host variables do not leak in.
 - MIPS: `qemu-user` stops with SIGBUS on unaligned loads and stores, which the device's kernel would carry out. Fix them up from gdb, and count them. It also refuses the threads of old C libraries (LinuxThreads): `clone()` fails, so jump to the worker function yourself and say that no other thread runs.
+- **One big program that needs the hardware**: replace only its `main()` with a small `LD_PRELOAD` library that sets up the state and calls the real request dispatcher. The real libraries, allocator and checks then stay in the path, which is stronger evidence than calling one handler. Without a cross compiler, `clang --target=<arch> -nostdlib -shared -fuse-ld=lld` builds it.
+- In a user namespace, bind-mounting the host's `/dev` fails. Mount a tmpfs there and bind `null`, `zero`, `urandom` and `random` one by one.
+- A daemon that exits at once may be waiting for a semaphore or shared memory that another program creates at boot. Find the key with `QEMU_STRACE=1`, then create it inside the run's own IPC namespace.
+- If the host has no `ip` command, use the image's own `ifconfig`.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
 - Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults. If the settings library (`libnvram` or similar) needs raw flash, replace it with a small `LD_PRELOAD` library that keeps one file per key, and say so in the report.
 
@@ -93,7 +100,7 @@ An emulator that runs is not one that is right. Before testing anything uncertai
 
 1. **Known answer**: run a case whose result comes from outside the firmware code, such as the CRC stored in the vendor's own update file, a standard test vector, or a captured frame.
 2. **Positive and negative control**: a valid input must be accepted, and the same input with one change must be rejected. If valid input is rejected, the harness is missing state.
-3. **Invented state**: list each global, configuration value or return value you set by hand, and where the real one comes from. A result that depends on it is only as good as that guess.
+3. **Invented state**: list each global, configuration value or return value you set by hand, and where the real one comes from. A result that depends on it is only as good as that guess. Run the test again with a different value: if the result changes, it depends on the guess, so label it "if X".
 
 If the known answer fails, fix the harness. Do not go on, and do not spend fuzzing time until every check passes.
 
@@ -106,6 +113,14 @@ Check that the path is live too: the service is enabled by default, its thread i
 **Is it really fixed?** An old attack that stops working is not proof. Compare the code, find the change that stops it, and check that a harmless input still reaches the same place. If the input is still not cleaned, follow it to the next place it is used, setting up the state needed to get there. Settings that the device creates at first boot, such as `/etc/config/wireless`, are often missing from the image, and code that stops early for lack of them looks fixed. Run the same harmless input as a positive control on **every** build, since a new build may also be stricter about the packet format.
 
 **If a finding is wrong as worded**, say so, then look at the code next to it: the real flaw may be in a neighbouring path. Report that as a new lead.
+
+**Test each account type.** "A logged-in user" may mean only the administrator. Log in as each type the firmware has and say which ones work.
+
+**Is the action still there?** When a fix adds a check, also look for the thing it protects. It may have been removed, or renamed, or a similar action may be left with a weaker check.
+
+**Do not drop a lead because it seems to need full access.** Ask when else that state can be reached: before first set-up, after a reset, or by an earlier owner. Then check whether it lasts: does the setting survive set-up, a new password and a restart? Run the steps in order, each on the result of the one before.
+
+**A filter that blocks characters** is only as good as its list. For text that reaches a shell, try each separator by itself (`;`, `|`, `&`, `$( )`, backticks, a new line) with a harmless marker file, one per run.
 
 **If a claim says a check blocks something**, follow what happens to the check's result. Some checks run on another thread or only write a log line, and the program carries on.
 
