@@ -56,6 +56,7 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - Start each case from a clean snapshot of memory and registers. After a fault, build a new machine: CPU mode flags survive and make later valid cases fail. State left from the previous case creates false results. Check that a memory dump is not all zeros before using it: some QEMU boards return that without an error.
 - Let errors in your own Python hooks stop the run. Caught and logged as guest faults, they hide a broken harness.
 - Stub hardware access, the RTOS and logging with hooks. Keep a list of every stub and what it returns. **A stub must not hide the thing you are testing.** If the question is whether a service starts, record thread resume as well as create, or run the real scheduler.
+- To run a program together with its vendor libraries, load each at its own base, apply the relocations and link the imports yourself. Then hook exported functions such as shell helpers and thread pools: left alone, they run as real code and record nothing. Ghidra's addresses may include a load offset that the file does not have. A jump into zeros or an exception at PC 0 often means the offset was added twice.
 - Do not name a helper script after a Python module (`dis.py`, `code.py`); it breaks other imports.
 
 **qemu-user**
@@ -66,10 +67,19 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
   ```sh
   printf '%s' ':mipsbe:M::\x7fELF\x01\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff:/usr/bin/qemu-mips-static:F' > /proc/sys/fs/binfmt_misc/register
   ```
+
+  For little-endian MIPS:
+
+  ```sh
+  printf '%s' ':mipsel:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08\x00:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-mipsel-static:F' > /proc/sys/fs/binfmt_misc/register
+  ```
+- **Do not test logins from `127.0.0.1`.** Many device web servers ask for no password there. Add a second address inside the run's own network namespace and send requests from it. If loopback does skip the login, note it: a program on the device that passes outside requests on would then bypass the password.
+- Settings and files on disk also carry over from one case to the next. Start each case from a fresh copy of the filesystem and settings.
+- In a user namespace, folders owned by other users, often `/tmp`, are not writable. Give the run its own `/tmp`, or a working command injection looks like a failed one.
 - Start with `env -i`, so host variables do not leak in.
 - MIPS: `qemu-user` stops with SIGBUS on unaligned loads and stores, which the device's kernel would carry out. Fix them up from gdb, and count them. It also refuses the threads of old C libraries (LinuxThreads): `clone()` fails, so jump to the worker function yourself and say that no other thread runs.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
-- Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults.
+- Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults. If the settings library (`libnvram` or similar) needs raw flash, replace it with a small `LD_PRELOAD` library that keeps one file per key, and say so in the report.
 
 **Renode or QEMU system**
 
@@ -96,6 +106,10 @@ Check that the path is live too: the service is enabled by default, its thread i
 **Is it really fixed?** An old attack that stops working is not proof. Compare the code, find the change that stops it, and check that a harmless input still reaches the same place. If the input is still not cleaned, follow it to the next place it is used, setting up the state needed to get there. Settings that the device creates at first boot, such as `/etc/config/wireless`, are often missing from the image, and code that stops early for lack of them looks fixed. Run the same harmless input as a positive control on **every** build, since a new build may also be stricter about the packet format.
 
 **If a finding is wrong as worded**, say so, then look at the code next to it: the real flaw may be in a neighbouring path. Report that as a new lead.
+
+**If a claim says a check blocks something**, follow what happens to the check's result. Some checks run on another thread or only write a log line, and the program carries on.
+
+**Follow an overflow to what it hits.** List the fields after the buffer and who uses each one later, in other libraries too. A stored length, a file path or a flag can matter more than a crash. Do not call an overflow harmless, or stop at "past the end", before this is done.
 
 **No crash does not mean no bug.** Most RTOS firmware has no memory protection, so an overflow corrupts its neighbours silently. Detect it directly:
 
