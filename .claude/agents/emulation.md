@@ -91,9 +91,11 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - **One big program that needs the hardware**: replace only its `main()` with a small `LD_PRELOAD` library that sets up the state and calls the real request dispatcher. The real libraries, allocator and checks then stay in the path, which is stronger evidence than calling one handler. Without a cross compiler, `clang --target=<arch> -nostdlib -shared -fuse-ld=lld` builds it.
 - In a user namespace, bind-mounting the host's `/dev` fails. Mount a tmpfs there and bind `null`, `zero`, `urandom` and `random` one by one.
 - A daemon that exits at once may be waiting for a semaphore or shared memory that another program creates at boot. Find the key with `QEMU_STRACE=1`, then create it inside the run's own IPC namespace.
-- If the host has no `ip` command, use the image's own `ifconfig`.
+- If the host has no `ip` command, use the image's own `ifconfig`; if it has neither, set addresses with `ioctl`. The emulation VM may also have no IPv6, so a server that binds IPv6 by default may need to be forced to IPv4.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
 - Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults. If the settings library (`libnvram` or similar) needs raw flash, replace it with a small `LD_PRELOAD` library that keeps one file per key, and say so in the report.
+- A library the firmware keeps on device flash, not in the update image, often appears as a symlink the unpacker redirected to `/dev/null` for safety. Replace it with a small stub, but **unlink the path first**: writing onto the symlink follows it to the host's `/dev/null`, so your stub silently disappears and the program still fails to load it.
+- A daemon can segfault during start-up (TLS setup, certificate loading, option parsing) only because it was launched without the arguments and files its init script passes it. Read that script for the exact flags, certificates and paths before deciding an early crash is a finding.
 
 **Renode or QEMU system**
 
@@ -131,7 +133,7 @@ Check that the path is live too: the service is enabled by default, its thread i
 
 **If a claim says a check blocks something**, follow what happens to the check's result. Some checks run on another thread or only write a log line, and the program carries on.
 
-**Follow an overflow to what it hits.** List the fields after the buffer and who uses each one later, in other libraries too. A stored length, a file path or a flag can matter more than a crash. Do not call an overflow harmless, or stop at "past the end", before this is done.
+**Follow an overflow to what it hits.** List the fields after the buffer and who uses each one later, in other libraries too. A stored length, a file path or a flag can matter more than a crash. Do not call an overflow harmless, or stop at "past the end", before this is done. A memory-corruption bug can also be **two-stage**: the input is stored first (in NVRAM, flash or a settings file) at any length, and the overflow happens later, when another code path copies the stored value into a fixed buffer, on a second request or at the next start. Treat persisted settings as sinks, and test the next-boot path, not only the request that stores the value.
 
 **No crash does not mean no bug.** Most RTOS firmware has no memory protection, so an overflow corrupts its neighbours silently. Detect it directly:
 
