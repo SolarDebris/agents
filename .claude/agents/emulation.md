@@ -42,6 +42,12 @@ Write down the question first. Then use the first level that can answer it:
 
 Full-system emulation of an unsupported chip can take days. Do not start it when a function-level harness would settle the question. Check first whether the emulator has the board (`qemu-system-<arch> -M help`). If it has the CPU but not the board, a small machine of your own often gets through boot: Unicorn, or a generic QEMU board driven through its gdb stub, with only the registers the firmware polls. For a CPU Unicorn lacks, such as Xtensa or OpenRISC, use QEMU that way.
 
+**A CPU that neither has, such as the 8051**: write a small core in C, with a snapshot function, and call it from Python. A Python core is about a hundred times slower.
+
+- Check it against an independent simulator (`s51` from uCsim for the 8051) on random programs that cover every opcode, and plant one error to see that it is caught. Fill all memory you compare, on both sides. Feed the simulator one whole program per run; stepping it by hand is slow.
+- Chip makers give ordinary-looking registers extra behaviour. If far calls return to the wrong bank, look at which register the bank trampolines save to: it may work as a stack.
+- The whole firmware on its own board model is worth trying on small chips. Its real network code then decides where requests land in memory.
+
 ## 2. Build the harness
 
 **Unicorn**
@@ -57,6 +63,7 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - After adding a hook to a machine that has already run, call `ctl_flush_tb()`, or old code may skip it.
 - Start each case from a clean snapshot of memory and registers. After a fault, build a new machine: CPU mode flags survive and make later valid cases fail. State left from the previous case creates false results. Check that a memory dump is not all zeros before using it: some QEMU boards return that without an error.
 - Let errors in your own Python hooks stop the run. Caught and logged as guest faults, they hide a broken harness.
+- **An input pin that reads 0 may mean "button pressed".** If settings or logins vanish by themselves, or the log repeats the start-up lines, the firmware may be restoring its defaults because your model holds down the reset button. Find the pin it polls and set it to "released".
 - Stub hardware access, the RTOS and logging with hooks. Keep a list of every stub and what it returns. **A stub must not hide the thing you are testing.** If the question is whether a service starts, record thread resume as well as create, or run the real scheduler.
 - To run a program together with its vendor libraries, load each at its own base, apply the relocations and link the imports yourself. Then hook exported functions such as shell helpers and thread pools: left alone, they run as real code and record nothing. Ghidra's addresses may include a load offset that the file does not have. A jump into zeros or an exception at PC 0 often means the offset was added twice.
 - Do not name a helper script after a Python module (`dis.py`, `code.py`); it breaks other imports.
@@ -100,7 +107,7 @@ An emulator that runs is not one that is right. Before testing anything uncertai
 
 1. **Known answer**: run a case whose result comes from outside the firmware code, such as the CRC stored in the vendor's own update file, a standard test vector, or a captured frame.
 2. **Positive and negative control**: a valid input must be accepted, and the same input with one change must be rejected. If valid input is rejected, the harness is missing state.
-3. **Invented state**: list each global, configuration value or return value you set by hand, and where the real one comes from. A result that depends on it is only as good as that guess. Run the test again with a different value: if the result changes, it depends on the guess, so label it "if X".
+3. **Invented state**: list each global, configuration value or return value you set by hand, and where the real one comes from. A result that depends on it is only as good as that guess. Run the test again with a different value: if the result changes, it depends on the guess, so label it "if X". **A buffer address you chose is a guess too.** Code that subtracts pointers and compares the result as a signed number behaves differently in the lower and the upper half of memory. Take the address from the device's own receive code, or repeat with one in each half.
 
 If the known answer fails, fix the harness. Do not go on, and do not spend fuzzing time until every check passes.
 
@@ -143,6 +150,7 @@ Pick parsers that are reachable, take a length or nested structure from outside,
 - Confirm that coverage grows, and that **the fuzzer itself finds** a planted or known bug from ordinary seeds. Showing that the detector fires on a hand-made input is not enough. If neither works, call the result a smoke test.
 - Say what the detector cannot see, such as silent corruption in a whole-system run.
 - Afterwards group crashes by cause, minimise one of each, and trace each to a line of code.
+- **Never leave a stop unexplained if it needs no login.** Find the exact range of lengths that cause it. If 500 stops the device but 450 and 520 do not, compare the lengths modulo 256: the code may keep only the low byte. An endless loop inside a copy or a pointer helper often means that the copy has overwritten its own pointer, which can let the sender choose where it writes.
 
 Report time, executions, coverage and crashes. "No crashes" is a result only with those numbers beside it.
 
