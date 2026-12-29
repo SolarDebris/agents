@@ -21,6 +21,8 @@ Usage: tools/ghidra.sh COMMAND
   setup                     Install Ghidra 12.2, JDK 25, ghidrasql and ghidra-mcp (Linux x86_64)
   import FILE PROJECT_DIR NAME [analyzeHeadless options]
                             Import without analysis, so memory and entry points can be fixed first
+  analyze PROJECT_DIR NAME PROGRAM
+                            Run Ghidra's analysis on an imported program and save it
   script PROJECT_DIR NAME PROGRAM SCRIPT.java [args]
                             Run a script read-only on an imported program. A bare name comes
                             from ghidra_scripts/; a path runs any other script
@@ -120,6 +122,14 @@ case "$command" in
         load_env
         file="$(realpath -- "$1")"; dir="$(project_dir "$2")"; name="$3"; shift 3
         "$GHIDRA_INSTALL_DIR/support/analyzeHeadless" "$dir" "$name" -import "$file" -noanalysis "$@" ;;
+    analyze)
+        (( $# == 3 )) || { usage >&2; exit 2; }
+        load_env
+        dir="$(project_dir "$1")"; log="$(mktemp)"
+        "$GHIDRA_INSTALL_DIR/support/analyzeHeadless" "$dir" "$2" -process "$3" >"$log" 2>&1 || true
+        # analyzeHeadless exits 0 even when nothing was found, so judge by its output.
+        if grep -q 'Save succeeded' "$log" && ! grep -q '^ERROR' "$log"; then echo "analyzed $3"; rm -f "$log"
+        else grep -E '^ERROR|WARN.*(process|found)|Exception' "$log" | head -n 20 >&2; rm -f "$log"; die "analysis of $3 failed"; fi ;;
     script)
         (( $# >= 4 )) || { usage >&2; exit 2; }
         load_env

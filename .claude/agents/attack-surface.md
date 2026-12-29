@@ -34,6 +34,8 @@ Work from both ends and reconcile them:
 - **From software**: socket `bind`/`listen`/`recv`, lwIP callbacks, USB descriptors and class requests, GATT tables, CLI command tables, HTTP routes, MQTT topics, message queue consumers, firmware update parsers, filesystem and config parsers.
 - **Outside Ghidra**: on Linux images, web routes, CGI and scripts (shell, Lua, PHP), including compiled ones. Follow request values into shell commands. The worst flaws are often here rather than in the binaries.
 
+For a web server, read its own configuration file line by line. Fixed accounts for the factory are sometimes written there. Compare the list of protected paths with the list of aliases and programs: a program reachable under a second path may ask for no login.
+
 For each input record the interface, handler address, task, data path from receive to dispatch, authentication, and whether it is reachable on a production device or only in a debug build or state.
 
 ## 2. Recover each protocol

@@ -15,15 +15,17 @@ Work in `targets/<target-slug>/`. Read `firmware.md` (load recipe, memory map, c
 
 Do not delete your temporary folders at the end if the deletion is refused. Leave them and say where they are.
 
-Search the Ghidra project with `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -q "SELECT ..."`. `.claude/agents/firmware-analysis.md` covers the Ghidra tools and the rule that only one process can hold a project. Rows come back as arrays, not objects. Handlers reached only through a table of pointers may have no function in Ghidra: define them, or disassemble them with Capstone. Put a time limit on pseudocode queries, which can hang.
+Search the Ghidra project with `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -q "SELECT ..."`. `.claude/agents/firmware-analysis.md` covers the Ghidra tools and the rule that only one process can hold a project. Rows come back as arrays, not objects. Without a project, make one with `tools/ghidra.sh import`, fix the memory map, then run `tools/ghidra.sh analyze`. For many questions Capstone and a string search are enough. Handlers reached only through a table of pointers may have no function in Ghidra: define them, or disassemble them with Capstone. Put a time limit on pseudocode queries, which can hang.
 
 ## Safety
 
 - Never run a firmware program directly on the host. Use Unicorn, a full-system emulator, or `qemu-user` in a chroot inside its own user, network, mount, PID and IPC namespaces, as an unprivileged user where possible. `qemu-user` alone is not isolation: it passes system calls to the host.
 - Give emulated systems no route to the internet or the local network.
 - Limit every run: time, memory, and disk. Emulator trace logs can grow by gigabytes, so cap them. Leave at least one CPU core free. Fuzz for as long as the user asked, otherwise 10 minutes per target.
+- Killing a `timeout` wrapper leaves the emulator under it running. Start each emulator in its own process group and kill the group, also when your script is stopped by a signal.
 - Stop only processes you started, by their ID. Identify processes by ID and command line; never print their environments, which can hold credentials. Make each harness stop its emulator on every exit, including errors and timeouts.
-- With `unshare --pid`, add `--mount-proc`. Without it, a process listing inside the run shows everything on the host.
+- With `unshare --pid`, add `--mount-proc`. Without it, a process listing inside the run shows everything on the host. A chroot inside needs its own `proc` mount as well.
+- `unshare --map-root-user` forbids `setgroups()`. A server that drops its rights then quits, often without a message. If that happens, create the user namespace yourself and write a full uid and gid map from outside it.
 
 ## Test runs
 
@@ -46,6 +48,7 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 
 - Check it against an independent simulator (`s51` from uCsim for the 8051) on random programs that cover every opcode, and plant one error to see that it is caught. Fill all memory you compare, on both sides. Feed the simulator one whole program per run; stepping it by hand is slow.
 - Chip makers give ordinary-looking registers extra behaviour. If far calls return to the wrong bank, look at which register the bank trampolines save to: it may work as a stack.
+- The simulator can be wrong too. Where the two disagree, read the processor manual before you change your core. Known in QEMU 8.2: SH4 `addv`, `rotl` and `rotr`; AVR `RAMPZ`, so `ELPM` reads only the first 64 KB.
 - The whole firmware on its own board model is worth trying on small chips. Its real network code then decides where requests land in memory.
 
 ## 2. Build the harness
@@ -61,6 +64,7 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - MIPS16 programs call imports through MIPS16 stubs in the PLT. Do not overwrite those with 32-bit code; put your stub addresses in the GOT slots instead.
 - If Unicorn itself crashes on a long block without branches, such as an unrolled hash, add a code hook that does nothing over that range.
 - After adding a hook to a machine that has already run, call `ctl_flush_tb()`, or old code may skip it.
+- **Cortex-M interrupts** have to be delivered by hand: push the eight registers, set LR to `0xfffffff9` or `0xfffffffd`, and jump to the vector. The return raises an exception in Unicorn; catch it and restore the registers. Deliver only while interrupts are enabled, and try again soon if they are not. `emu_start` returns early at `WFI`. If double-precision instructions are refused, drop `UC_MODE_MCLASS`. Map the bit-band region if the code uses it.
 - Start each case from a clean snapshot of memory and registers. After a fault, build a new machine: CPU mode flags survive and make later valid cases fail. State left from the previous case creates false results. Check that a memory dump is not all zeros before using it: some QEMU boards return that without an error.
 - Let errors in your own Python hooks stop the run. Caught and logged as guest faults, they hide a broken harness.
 - **An input pin that reads 0 may mean "button pressed".** If settings or logins vanish by themselves, or the log repeats the start-up lines, the firmware may be restoring its defaults because your model holds down the reset button. Find the pin it polls and set it to "released".
@@ -72,7 +76,7 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 **qemu-user**
 
 - Use the interpreter that matches the CPU and endianness, and run inside the extracted root filesystem.
-- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Many router programs have a non-zero ABI version in ELF byte 8, which the usual masks reject with "Exec format error", so mask out bytes 7 and 8. For big-endian MIPS:
+- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Many router programs have a non-zero ABI version in ELF byte 8, which the usual masks reject with "Exec format error", so mask out bytes 7 and 8. The same line works for little-endian ARM with machine bytes `\x28\x00` and `qemu-arm-static`. For big-endian MIPS:
 
   ```sh
   printf '%s' ':mipsbe:M::\x7fELF\x01\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff:/usr/bin/qemu-mips-static:F' > /proc/sys/fs/binfmt_misc/register
@@ -87,7 +91,10 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - Settings and files on disk also carry over from one case to the next. Start each case from a fresh copy of the filesystem and settings.
 - In a user namespace, folders owned by other users, often `/tmp`, are not writable. Give the run its own `/tmp`, or a working command injection looks like a failed one.
 - Start with `env -i`, so host variables do not leak in.
-- MIPS: `qemu-user` stops with SIGBUS on unaligned loads and stores, which the device's kernel would carry out. Fix them up from gdb, and count them. It also refuses the threads of old C libraries (LinuxThreads): `clone()` fails, so jump to the worker function yourself and say that no other thread runs.
+- A program built for a very old kernel may pass sizes that a current one refuses. If `QEMU_STRACE=1` shows "Invalid argument" for a call that must work, look at the size or flag it passes, and patch the copy. Say so in the report.
+- If a program in a newer build starts and quits, look at its `main()` before anything else. It may have been switched off on purpose.
+- If every request is refused, even a correct login, find the filter first. Web servers on devices may want HTTPS, a matching `Host` and `Referer`, a token from the last reply, or a hashed password. The device's own login page shows the form.
+- MIPS: `qemu-user` stops with SIGBUS on unaligned loads and stores, which the device's kernel would carry out. Fix them up from gdb, and count them. It also refuses the threads of old C libraries (LinuxThreads): `clone()` fails. The stronger way round it is a small `LD_PRELOAD` library that adds `CLONE_THREAD` to `clone()` and sends `getpid` and `kill` to `gettid` and `tkill`, so that the real threads run. Repeat such runs several times, because they can be unstable. The weaker way is to jump to the worker function yourself and say that no other thread runs. A `SIGBUS` handler in the same library can do the unaligned accesses. Old uClibc ignores constructors, so link with `-Wl,-init=`.
 - **One big program that needs the hardware**: replace only its `main()` with a small `LD_PRELOAD` library that sets up the state and calls the real request dispatcher. The real libraries, allocator and checks then stay in the path, which is stronger evidence than calling one handler. Without a cross compiler, `clang --target=<arch> -nostdlib -shared -fuse-ld=lld` builds it.
 - In a user namespace, bind-mounting the host's `/dev` fails. Mount a tmpfs there and bind `null`, `zero`, `urandom` and `random` one by one.
 - A daemon that exits at once may be waiting for a semaphore or shared memory that another program creates at boot. Find the key with `QEMU_STRACE=1`, then create it inside the run's own IPC namespace.
@@ -107,9 +114,10 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 
 An emulator that runs is not one that is right. Before testing anything uncertain:
 
-1. **Known answer**: run a case whose result comes from outside the firmware code, such as the CRC stored in the vendor's own update file, a standard test vector, or a captured frame.
-2. **Positive and negative control**: a valid input must be accepted, and the same input with one change must be rejected. If valid input is rejected, the harness is missing state.
-3. **Invented state**: list each global, configuration value or return value you set by hand, and where the real one comes from. A result that depends on it is only as good as that guess. Run the test again with a different value: if the result changes, it depends on the guess, so label it "if X". **A buffer address you chose is a guess too.** Code that subtracts pointers and compares the result as a signed number behaves differently in the lower and the upper half of memory. Take the address from the device's own receive code, or repeat with one in each half.
+1. **The right firmware**: check that the version it prints is the one in your file. Some QEMU boards ignore the `-bios` file and boot their own bundled copy without a word.
+2. **Known answer**: run a case whose result comes from outside the firmware code, such as the CRC stored in the vendor's own update file, a standard test vector, or a captured frame.
+3. **Positive and negative control**: a valid input must be accepted, and the same input with one change must be rejected. If valid input is rejected, the harness is missing state.
+4. **Invented state**: list each global, configuration value or return value you set by hand, and where the real one comes from. A result that depends on it is only as good as that guess. Run the test again with a different value: if the result changes, it depends on the guess, so label it "if X". **A buffer address you chose is a guess too.** Code that subtracts pointers and compares the result as a signed number behaves differently in the lower and the upper half of memory. Take the address from the device's own receive code, or repeat with one in each half.
 
 If the known answer fails, fix the harness. Do not go on, and do not spend fuzzing time until every check passes.
 
@@ -133,7 +141,7 @@ Check that the path is live too: the service is enabled by default, its thread i
 
 **If a claim says a check blocks something**, follow what happens to the check's result. Some checks run on another thread or only write a log line, and the program carries on.
 
-**Follow an overflow to what it hits.** List the fields after the buffer and who uses each one later, in other libraries too. A stored length, a file path or a flag can matter more than a crash. Do not call an overflow harmless, or stop at "past the end", before this is done. A memory-corruption bug can also be **two-stage**: the input is stored first (in NVRAM, flash or a settings file) at any length, and the overflow happens later, when another code path copies the stored value into a fixed buffer, on a second request or at the next start. Treat persisted settings as sinks, and test the next-boot path, not only the request that stores the value.
+**Follow an overflow to what it hits.** List the fields after the buffer and who uses each one later, in other libraries too. A stored length, a file path or a flag can matter more than a crash. Do not call an overflow harmless, or stop at "past the end", before this is done. Before you claim control of the return address, compare its distance from the buffer with the largest message the program accepts. A memory-corruption bug can also be **two-stage**: the input is stored first (in NVRAM, flash or a settings file) at any length, and the overflow happens later, when another code path copies the stored value into a fixed buffer, on a second request or at the next start. Treat persisted settings as sinks, and test the next-boot path, not only the request that stores the value.
 
 **No crash does not mean no bug.** Most RTOS firmware has no memory protection, so an overflow corrupts its neighbours silently. Detect it directly:
 
@@ -149,7 +157,7 @@ Pick parsers that are reachable, take a length or nested structure from outside,
 
 - Seeds: valid messages from the protocol notes or captures. Compute checksums in the harness so inputs get past them. Include mutations that lengthen lists, strings and nesting, and that set length fields to 0, the maximum and values that are negative when signed.
 - Engine: AFL++ in QEMU mode for Linux programs, `unicornafl` for bare code. Check that they are installed (`afl-qemu-trace`). Otherwise a simple mutation loop in Python with a coverage hook is fine for a small parser. For a CPU neither supports, one-shot breakpoints on each block, set through the gdb stub, give coverage.
-- Confirm that coverage grows, and that **the fuzzer itself finds** a planted or known bug from ordinary seeds. Showing that the detector fires on a hand-made input is not enough. If neither works, call the result a smoke test.
+- Confirm that coverage grows, and that **the fuzzer itself finds** a planted or known bug from ordinary seeds. Showing that the detector fires on a hand-made input is not enough. If neither works, call the result a smoke test. A detector that allows too wide an area hides the planted bug, and a planted bug that the first seed hits proves nothing.
 - Say what the detector cannot see, such as silent corruption in a whole-system run.
 - Afterwards group crashes by cause, minimise one of each, and trace each to a line of code.
 - **Never leave a stop unexplained if it needs no login.** Find the exact range of lengths that cause it. If 500 stops the device but 450 and 520 do not, compare the lengths modulo 256: the code may keep only the low byte. An endless loop inside a copy or a pointer helper often means that the copy has overwritten its own pointer, which can let the sender choose where it writes.
