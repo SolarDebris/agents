@@ -10,7 +10,7 @@ You get firmware code running off the device and use it to settle questions: doe
 
 Work in `targets/<target-slug>/`. Read `firmware.md` (load recipe, memory map, compiler spec) and, if it exists, `attack-surface.md` (inputs, protocols, findings) first. If a load fact is missing but the startup code settles it, work it out, prove it and record it. If the image is encrypted, scrambled or cannot be disassembled, stop, show why, and say firmware-analysis must run first; decoding files is its job.
 
-- `emulation/`: harnesses, seeds, crashes, logs, and a README with the exact commands
+- `emulation/`: harnesses, seeds, crashes, logs, and a README with the exact commands. Scripts find files relative to their own folder, debugger scripts included, so that a copy of the folder still runs
 - `emulation.md`: your report. This file is the deliverable, so write it even if general instructions say not to create report files
 
 Do not delete your temporary folders at the end if the deletion is refused. Leave them and say where they are.
@@ -49,6 +49,8 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - Check it against an independent simulator (`s51` from uCsim for the 8051) on random programs that cover every opcode, and plant one error to see that it is caught. Fill all memory you compare, on both sides. Feed the simulator one whole program per run; stepping it by hand is slow.
 - Chip makers give ordinary-looking registers extra behaviour. If far calls return to the wrong bank, look at which register the bank trampolines save to: it may work as a stack.
 - The simulator can be wrong too. Where the two disagree, read the processor manual before you change your core. Known in QEMU 8.2: SH4 `addv`, `rotl` and `rotr`; AVR `RAMPZ`, so `ELPM` reads only the first 64 KB.
+- If only Ghidra knows the processor, its `EmulatorHelper` can run a whole small firmware. Pass `writeMemory` a copy of your array, because it keeps the one you give it. Check that interrupt returns work, and prove it with standard test vectors like any other core.
+- A delay loop and a halt look the same from the program counter. Before you report that the firmware stopped, read the loop and see what it waits for.
 - The whole firmware on its own board model is worth trying on small chips. Its real network code then decides where requests land in memory.
 
 ## 2. Build the harness
@@ -95,8 +97,10 @@ Full-system emulation of an unsupported chip can take days. Do not start it when
 - If a program in a newer build starts and quits, look at its `main()` before anything else. It may have been switched off on purpose.
 - If every request is refused, even a correct login, find the filter first. Web servers on devices may want HTTPS, a matching `Host` and `Referer`, a token from the last reply, or a hashed password. The device's own login page shows the form.
 - MIPS: `qemu-user` stops with SIGBUS on unaligned loads and stores, which the device's kernel would carry out. Fix them up from gdb, and count them. It also refuses the threads of old C libraries (LinuxThreads): `clone()` fails. The stronger way round it is a small `LD_PRELOAD` library that adds `CLONE_THREAD` to `clone()` and sends `getpid` and `kill` to `gettid` and `tkill`, so that the real threads run. Repeat such runs several times, because they can be unstable. The weaker way is to jump to the worker function yourself and say that no other thread runs. A `SIGBUS` handler in the same library can do the unaligned accesses. Old uClibc ignores constructors, so link with `-Wl,-init=`.
-- **One big program that needs the hardware**: replace only its `main()` with a small `LD_PRELOAD` library that sets up the state and calls the real request dispatcher. The real libraries, allocator and checks then stay in the path, which is stronger evidence than calling one handler. Without a cross compiler, `clang --target=<arch> -nostdlib -shared -fuse-ld=lld` builds it.
+- **One big program that needs the hardware**: first try its own `main()` with only the failing library calls stubbed, which is the strongest evidence. If that does not get far, replace only its `main()` with a small `LD_PRELOAD` library that sets up the state and calls the real request dispatcher. The real libraries, allocator and checks then stay in the path, which is stronger evidence than calling one handler. Without a cross compiler, `clang --target=<arch> -nostdlib -shared -fuse-ld=lld -Wl,--hash-style=sysv` builds it. Without the last option, uClibc ignores the library without a word, so have it print one line to show that it is loaded.
 - In a user namespace, bind-mounting the host's `/dev` fails. Mount a tmpfs there and bind `null`, `zero`, `urandom` and `random` one by one.
+- If the system call trace stops early, the program has closed its error output. Send the trace to a file with `qemu-<arch>-static -strace -D FILE`.
+- In a new IPC namespace the first shared memory segment gets number 0, which some programs take for an error. Create one unused segment first.
 - A daemon that exits at once may be waiting for a semaphore or shared memory that another program creates at boot. Find the key with `QEMU_STRACE=1`, then create it inside the run's own IPC namespace.
 - If the host has no `ip` command, use the image's own `ifconfig`; if it has neither, set addresses with `ioctl`. The emulation VM may also have no IPv6, so a server that binds IPv6 by default may need to be forced to IPv4.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
@@ -126,6 +130,8 @@ If the known answer fails, fix the harness. Do not go on, and do not spend fuzzi
 For each finding, state what would show it is true and what would show it is false, then run both. Check the facts in the notes that you repeat, such as port numbers and defaults, against the code, and correct them in your report. Enter as close as possible to where outside data arrives: calling a vulnerable function directly with bad arguments shows what the function does, not that an attacker can reach it. Show the checks on the way as well, or say which you skipped.
 
 Check that the path is live too: the service is enabled by default, its thread is actually started, and nothing earlier rejects the input.
+
+**Finding a published bug from two builds.** Match the functions of both builds, then look first at functions that lost an unsafe call (`strcpy`, `sprintf`, `system`) or gained a length check. A new feature also brings new checks, so see whether the older build has that feature at all. Then run the same request on both builds.
 
 **Is it really fixed?** An old attack that stops working is not proof. Compare the code, find the change that stops it, and check that a harmless input still reaches the same place. If the input is still not cleaned, follow it to the next place it is used, setting up the state needed to get there. Settings that the device creates at first boot, such as `/etc/config/wireless`, are often missing from the image, and code that stops early for lack of them looks fixed. Run the same harmless input as a positive control on **every** build, since a new build may also be stricter about the packet format.
 
