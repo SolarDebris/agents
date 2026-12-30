@@ -61,8 +61,10 @@ For subagents that run on a local model, and for whoever gives them work. This p
 - Read one section, not the whole file. List them with `grep -n '^## ' FILE`, then print one:
 
   ```bash
-  sed -n '/^## 5\. /,/^## 6\. /p' .claude/agents/emulation.md
+  sed -n '/^## MIPS/,/^## /p' guides/emulation/unicorn.md
   ```
+
+- For emulation, read `.claude/agents/emulation.md` in full, about 2,300 tokens. Read the guides in `guides/emulation/` one section at a time, when a step names one or you get stuck.
 
 - Do not load the ghidra-mcp server. Its tool list alone is about 270 KB, roughly 68,000 tokens, as set up in `.mcp.json`. Query Ghidra from the shell instead, and always set a limit:
 

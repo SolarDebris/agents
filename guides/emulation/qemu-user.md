@@ -1,0 +1,60 @@
+# One Linux program with qemu-user
+
+## Isolation
+
+- With `unshare --pid`, add `--mount-proc`. Without it, a process listing inside the run shows everything on the host. A chroot inside needs its own `proc` mount as well.
+- `unshare --map-root-user` forbids `setgroups()`. A server that drops its rights then quits, often without a message. If that happens, create the user namespace yourself and write a full uid and gid map from outside it.
+- In a user namespace, bind-mounting the host's `/dev` fails. Mount a tmpfs there and bind `null`, `zero`, `urandom` and `random` one by one.
+- In a user namespace, folders owned by other users, often `/tmp`, are not writable. Give the run its own `/tmp`, or a working command injection looks like a failed one.
+- `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
+- If the host has no `ip` command, use the image's own `ifconfig`; if it has neither, set addresses with `ioctl`. The emulation VM may also have no IPv6, so a server that binds IPv6 by default may need to be forced to IPv4.
+
+## Start it
+
+- Use the interpreter that matches the CPU and endianness, and run inside the extracted root filesystem.
+- Start with `env -i`, so host variables do not leak in.
+- Settings and files on disk also carry over from one case to the next. Start each case from a fresh copy of the filesystem and settings.
+- Expect missing devices, `/proc`, NVRAM, shared memory and helper daemons. Trace system calls to see what the program is waiting for, and supply the least that lets it go on. Prefer the image's shipped defaults. If the settings library (`libnvram` or similar) needs raw flash, replace it with a small `LD_PRELOAD` library that keeps one file per key, and say so in the report.
+
+## Programs that it starts: "Exec format error"
+
+- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Many router programs have a non-zero ABI version in ELF byte 8, which the usual masks reject with "Exec format error", so mask out bytes 7 and 8. The same line works for little-endian ARM with machine bytes `\x28\x00` and `qemu-arm-static`. For big-endian MIPS:
+
+  ```sh
+  printf '%s' ':mipsbe:M::\x7fELF\x01\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff:/usr/bin/qemu-mips-static:F' > /proc/sys/fs/binfmt_misc/register
+  ```
+
+  For little-endian MIPS:
+
+  ```sh
+  printf '%s' ':mipsel:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08\x00:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-mipsel-static:F' > /proc/sys/fs/binfmt_misc/register
+  ```
+
+## It quits, hangs or does not load
+
+- A daemon can segfault during start-up (TLS setup, certificate loading, option parsing) only because it was launched without the arguments and files its init script passes it. Read that script for the exact flags, certificates and paths before deciding an early crash is a finding.
+- If a program in a newer build starts and quits, look at its `main()` before anything else. It may have been switched off on purpose.
+- A daemon that exits at once may be waiting for a semaphore or shared memory that another program creates at boot. Find the key with `QEMU_STRACE=1`, then create it inside the run's own IPC namespace.
+- In a new IPC namespace the first shared memory segment gets number 0, which some programs take for an error. Create one unused segment first.
+- A library the firmware keeps on device flash, not in the update image, often appears as a symlink the unpacker redirected to `/dev/null` for safety. Replace it with a small stub, but **unlink the path first**: writing onto the symlink follows it to the host's `/dev/null`, so your stub silently disappears and the program still fails to load it.
+- A program built for a very old kernel may pass sizes that a current one refuses. If `QEMU_STRACE=1` shows "Invalid argument" for a call that must work, look at the size or flag it passes, and patch the copy. Say so in the report.
+- If the system call trace stops early, the program has closed its error output. Send the trace to a file with `qemu-<arch>-static -strace -D FILE`.
+
+## Logins and refused requests
+
+- **Do not test logins from `127.0.0.1`.** Many device web servers ask for no password there. Add a second address inside the run's own network namespace and send requests from it. If loopback does skip the login, note it: a program on the device that passes outside requests on would then bypass the password.
+- If every request is refused, even a correct login, find the filter first. Web servers on devices may want HTTPS, a matching `Host` and `Referer`, a token from the last reply, or a hashed password. The device's own login page shows the form.
+
+## Building an LD_PRELOAD library
+
+- Without a cross compiler: `clang --target=<arch> -nostdlib -shared -fuse-ld=lld -Wl,--hash-style=sysv`. Without the last option, uClibc ignores the library without a word.
+- Old uClibc also ignores constructors, so link with `-Wl,-init=`.
+- Have it print one line to show that it is loaded.
+
+## MIPS: SIGBUS and threads
+
+- MIPS: `qemu-user` stops with SIGBUS on unaligned loads and stores, which the device's kernel would carry out. Fix them up from gdb, and count them. It also refuses the threads of old C libraries (LinuxThreads): `clone()` fails. The stronger way round it is a small `LD_PRELOAD` library that adds `CLONE_THREAD` to `clone()` and sends `getpid` and `kill` to `gettid` and `tkill`, so that the real threads run. Repeat such runs several times, because they can be unstable. The weaker way is to jump to the worker function yourself and say that no other thread runs. A `SIGBUS` handler in the same library can do the unaligned accesses.
+
+## One big program that needs the hardware
+
+- **One big program that needs the hardware**: first try its own `main()` with only the failing library calls stubbed, which is the strongest evidence. If that does not get far, replace only its `main()` with a small `LD_PRELOAD` library that sets up the state and calls the real request dispatcher. The real libraries, allocator and checks then stay in the path, which is stronger evidence than calling one handler.
