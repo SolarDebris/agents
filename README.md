@@ -40,7 +40,7 @@ State whether you own the device or are authorised to test it. `attack-surface` 
 
 ## Other tools and local models
 
-`AGENTS.md` holds the working rules, the safety rules, and advice for small and local models. `CLAUDE.md` only imports it, so change `AGENTS.md`. The files in `.claude/agents/` are plain Markdown: a tool without Claude Code's subagents can be told to read one and follow it. `guides/emulation/` holds the details that `emulation.md` points to, so that the file itself stays short.
+`AGENTS.md` holds the working rules, the safety rules, and advice for small and local models. `CLAUDE.md` only imports it, so change `AGENTS.md`. The files in `.claude/agents/` are plain Markdown: a tool without Claude Code's subagents can be told to read one and follow it. `guides/local-models/` has settings for Qwen4 35B, Mistral 5 Nano and Qwen3.8 27B, looked up but not tried here yet. `guides/emulation/` holds the details that `emulation.md` points to, so that the file itself stays short.
 
 ## Setup
 

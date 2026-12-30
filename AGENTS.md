@@ -50,10 +50,18 @@ These hold in every tool, also when it does not ask for permission first.
 
 For subagents that run on a local model, and for whoever gives them work. This part has not been tested with a local model yet.
 
+**Before the first job**
+
+- Settings for each model are in `guides/local-models/`: `qwen4-35b.md`, `mistral-5-nano.md` and `qwen3.8-27b.md`.
+- Always set the context size yourself, 65,536 tokens to start with. Otherwise llama.cpp may shrink it to as little as 4,096 to fit the memory, and Ollama reportedly picks 4,096 on cards under 24 GB and cuts the text without telling you.
+- Check it: let the model read this file and `.claude/agents/emulation.md`, then ask for rule 5 above. A wrong answer means that text was cut.
+- Check tool use: ask it to run `python3 tools/test_fuzz_loop.py` and count the PASS lines. There are 12.
+
 **Giving out work**
 
 - Give one small job at a time: the exact input files, the one section to read, the command to start with, the file to write, and a check that can be run. "Analyse this firmware" is too much.
 - Check the result by running it. A report that says "done" is not evidence.
+- Set a limit on tool calls. Finished fuzzing runs with a larger model took 23 and 45.
 - A local model uses the same memory and cores as the emulators. Count it as a heavy run in rule 8.
 
 **Doing the work**
@@ -66,7 +74,7 @@ For subagents that run on a local model, and for whoever gives them work. This p
 
 - For emulation, read `.claude/agents/emulation.md` in full, about 2,300 tokens. Read the guides in `guides/emulation/` one section at a time, when a step names one or you get stuck.
 
-- Do not load the ghidra-mcp server. Its tool list alone is about 270 KB, roughly 68,000 tokens, as set up in `.mcp.json`. Query Ghidra from the shell instead, and always set a limit:
+- Do not load the ghidra-mcp server. Its tool list alone is about 270 KB, roughly 68,000 tokens, as set up in `.mcp.json`. That is more than the whole 65,536 suggested above. Query Ghidra from the shell instead, and always set a limit:
 
   ```bash
   tools/ghidra.sh sql PROJECT_DIR NAME PROGRAM -q "SELECT printf('%x', addr) AS addr, name, size FROM funcs ORDER BY size DESC LIMIT 20"
@@ -74,5 +82,6 @@ For subagents that run on a local model, and for whoever gives them work. This p
 
 - Send long output to a file, then look at parts of it with `head`, `grep` or `sed -n`.
 - Write each result to the report as soon as you have it, with the command that produced it. Then a new session can carry on from the file.
+- Do not run the same command again if nothing has changed. Write down what you know and take the next step.
 - If the same step fails three times, stop. Write down the command and the error, and hand it back.
 - Never fill a gap with a guess. Write "not checked".
