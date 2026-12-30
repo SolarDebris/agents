@@ -17,7 +17,7 @@ every stop in a new process.
     fl.fuzz(run, seeds, cov, seconds=40, out="emulation/crashes")
 
 Return a detail that names the cause (an address, not the input), because stops are
-grouped by it. Let harness errors raise; do not return them as faults.
+grouped by it. If one address has two triggers, such as too short and too long, name them. Let harness errors raise; do not return them as faults.
 fix= takes a function that repairs lengths or checksums after mutation.
 tokens= takes byte strings that the parser compares with, such as key names.
 
@@ -47,10 +47,13 @@ def cstr(uc, addr, limit=0x4000):
     return out
 
 
-def cover(uc, low, high):
-    """Collect new edges between low and high. Python is called once per new edge, not per block."""
+def cover(uc, low, high, seen=None):
+    """Collect new edges between low and high. Python is called once per new edge, not per block.
+
+    If you build a new machine after a fault, pass the old set as seen=, so that both share it.
+    """
     from unicorn import UC_HOOK_EDGE_GENERATED
-    seen = set()
+    seen = set() if seen is None else seen
     uc.hook_add(UC_HOOK_EDGE_GENERATED,
                 lambda _uc, cur, prev, _data: seen.add((prev.pc, cur.pc)) if low <= cur.pc < high else None)
     return seen
@@ -166,7 +169,7 @@ def _collect(job):
 
 
 def fuzz(run, seeds, cov, seconds=40, workers=None, seed=1, tokens=(), fix=None, limit=4096, out=None, start=30):
-    """Run the loop, print a report, and return {(kind, detail): input} for stops that repeat.
+    """Run the loop, print a report, and return {(kind, detail): input} for faults that repeat.
 
     Call it before run() has been used: each worker and each second run starts from the
     state the harness has at this moment.
@@ -200,7 +203,13 @@ def fuzz(run, seeds, cov, seconds=40, workers=None, seed=1, tokens=(), fix=None,
             if key not in stops or hit[0] < stops[key][0]:
                 stops[key] = hit
     found = {}
+    slow = [key for key in stops if key[0] == "slow"]
+    if slow:
+        print("%d kinds of slow input, not faults: %s. Try one with a higher limit: it may be an endless loop"
+              % (len(slow), "; ".join(sorted(why for _, why in slow))[:300]))
     for (kind, why), (n, when, data) in sorted(stops.items(), key=lambda item: item[1][0]):
+        if kind == "slow":
+            continue
         second = _collect(_spawn(_again, (run, data), start + 30))
         same = second == (kind, why)
         origin = "A SEED, not found by the fuzzer" if n == 0 else "execution %d, %.1f s" % (n, when)

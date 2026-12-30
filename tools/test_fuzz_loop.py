@@ -64,6 +64,11 @@ def slow(cov, state):
     return run
 
 
+def limit(cov, state):
+    def run(d): cov.add(len(d) // 8); return ("slow", "step limit") if len(d) > 100 else ("ok", "")
+    return run
+
+
 def flat(cov, state):
     def run(d): cov.add(1); return "ok", ""
     return run
@@ -96,6 +101,7 @@ results = [
     case("rejects a stop that does not repeat", "DOES NOT REPEAT", once),
     case("reports a harness error, not a finding", "harness error in worker", broken),
     case("reports a slow harness", "under 100 executions", slow),
+    case("keeps slow inputs apart from faults", "not faults: step limit", limit),
     case("reports missing coverage growth", "coverage did not grow", flat),
     case("says when a seed is the bug", "A SEED, not found", on_seed, seeds=(b"BAD", b"good"), hit=True),
     case("works with one outside program per worker", "repeats in a new process", helper, hit=True),
