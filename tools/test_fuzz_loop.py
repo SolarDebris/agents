@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks that fuzz_loop.py finds planted bugs and reports broken harnesses. Run: python3 tools/test_fuzz_loop.py"""
-import contextlib, io, os, sys, time
+import contextlib, io, os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fuzz_loop as fl
 
@@ -74,6 +74,20 @@ def on_seed(cov, state):
     return run
 
 
+SERVER = "import sys\nfor l in sys.stdin: print(int(len(bytes.fromhex(l)) > 60), flush=True)"
+helpers = {}
+
+
+def helper(cov, state):             # the parser runs in another program, one per worker
+    def run(d):
+        if os.getpid() not in helpers:
+            helpers[os.getpid()] = subprocess.Popen([sys.executable, "-c", SERVER, "fuzz-loop-test-helper"], stdin=-1, stdout=-1, text=True)
+        h = helpers[os.getpid()]
+        h.stdin.write(d.hex() + "\n"); h.stdin.flush(); cov.add(len(d) // 8)
+        return ("fault", "long input") if h.stdout.readline() == "1\n" else ("ok", "")
+    return run
+
+
 results = [
     case("finds a planted long value", "repeats in a new process", value, hit=True),
     case("finds a planted long list", "33rd entry", entries, seeds=(b'{"v":[1,2,3],"name":"abc"}',), hit=True, seconds=4),
@@ -84,5 +98,10 @@ results = [
     case("reports a slow harness", "under 100 executions", slow),
     case("reports missing coverage growth", "coverage did not grow", flat),
     case("says when a seed is the bug", "A SEED, not found", on_seed, seeds=(b"BAD", b"good"), hit=True),
+    case("works with one outside program per worker", "repeats in a new process", helper, hit=True),
 ]
+time.sleep(0.5)
+left = subprocess.run(["pgrep", "-f", "fuzz-loop-test-helpe[r]"], capture_output=True, text=True).stdout.split()
+print("PASS outside programs end with their workers" if not left else "FAIL still running: %s" % left)
+results.append(not left)
 sys.exit(not all(results))

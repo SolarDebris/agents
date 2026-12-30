@@ -20,6 +20,11 @@ Return a detail that names the cause (an address, not the input), because stops 
 grouped by it. Let harness errors raise; do not return them as faults.
 fix= takes a function that repairs lengths or checksums after mutation.
 tokens= takes byte strings that the parser compares with, such as key names.
+
+If run() talks to another program (Ghidra, gdb, QEMU), each worker and each second run
+needs its own copy of it: start it on the first call in a process, keep it under
+os.getpid(), and make it exit when its input closes. Never start it before fuzz().
+start= is the time in seconds that such a program may take before its first answer.
 """
 import hashlib, multiprocessing, os, random, sys, time, traceback
 
@@ -160,7 +165,7 @@ def _collect(job):
         process.kill(); process.join()
 
 
-def fuzz(run, seeds, cov, seconds=40, workers=None, seed=1, tokens=(), fix=None, limit=4096, out=None):
+def fuzz(run, seeds, cov, seconds=40, workers=None, seed=1, tokens=(), fix=None, limit=4096, out=None, start=30):
     """Run the loop, print a report, and return {(kind, detail): input} for stops that repeat.
 
     Call it before run() has been used: each worker and each second run starts from the
@@ -168,7 +173,7 @@ def fuzz(run, seeds, cov, seconds=40, workers=None, seed=1, tokens=(), fix=None,
     """
     workers = workers or max(1, min(3, (os.cpu_count() or 2) - 1))
     seeds = [fix(s) if fix else s for s in seeds]
-    jobs = [_spawn(_worker, (i, run, seeds, cov, seconds, seed, tokens, fix, limit), seconds + 30) for i in range(workers)]
+    jobs = [_spawn(_worker, (i, run, seeds, cov, seconds, seed, tokens, fix, limit), seconds + start + 30) for i in range(workers)]
     results = [_collect(j) for j in jobs]
     good = [r for r in results if r and not r[9]]
     for r in results:
@@ -196,7 +201,7 @@ def fuzz(run, seeds, cov, seconds=40, workers=None, seed=1, tokens=(), fix=None,
                 stops[key] = hit
     found = {}
     for (kind, why), (n, when, data) in sorted(stops.items(), key=lambda item: item[1][0]):
-        second = _collect(_spawn(_again, (run, data), 30))
+        second = _collect(_spawn(_again, (run, data), start + 30))
         same = second == (kind, why)
         origin = "A SEED, not found by the fuzzer" if n == 0 else "execution %d, %.1f s" % (n, when)
         print("%-5s %s | %s | %d bytes | %s" % (kind, why, origin, len(data),
