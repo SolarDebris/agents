@@ -38,6 +38,10 @@ claude --agent hardware-access
 
 State whether you own the device or are authorised to test it. `attack-surface` and `hardware-access` will not touch live hardware until that is clear.
 
+## Other tools and local models
+
+`AGENTS.md` holds the working rules, the safety rules, and advice for small and local models. `CLAUDE.md` only imports it, so change `AGENTS.md`. The files in `.claude/agents/` are plain Markdown: a tool without Claude Code's subagents can be told to read one and follow it.
+
 ## Setup
 
 ```bash
