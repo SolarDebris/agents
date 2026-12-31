@@ -42,6 +42,7 @@ class Program:
         self.names, self.got, self.segments, self.code = {}, {}, [], []
         self.imports, self.gp = set(), None
         self.jumps, self.dyn, self.sections = {}, [], {}
+        self.mips16 = False
         if not raw and self.data[:4] != b"\x7fELF":
             sys.exit(f"{path} is not a Linux program. For a raw image add --raw ARCH --base ADDR")
         if raw:
@@ -83,6 +84,7 @@ class Program:
                 self.gp = got + 0x7FF0
                 for i, sym in enumerate(self.dyn[first:]):
                     self.got[got + 4 * (tags["DT_MIPS_LOCAL_GOTNO"] + i)] = sym.name
+        self.mips16 = machine == "EM_MIPS" and bool(elf["e_flags"] & 0x04000000)
         symbols = list(self.dyn)
         table = elf.get_section_by_name(".symtab")
         symbols += list(table.iter_symbols()) if table else []
@@ -205,7 +207,7 @@ class Program:
         dest, value, note = ops[0] if ops else "", None, ""
         if self.arch.startswith("mips"):
             gp = "$gp"
-            if m in ("jal", "bal") and re.fullmatch(r"0x\w+", dest):
+            if m in ("jal", "bal", "j") and re.fullmatch(r"0x\w+", dest):
                 return "call:" + str(num(dest))
             if m == "jalr" or (m == "jr" and dest == "$t9"):
                 name = regs.get("name:" + ops[-1])
@@ -262,6 +264,13 @@ class Program:
                 value = (pc + regs[ops[2]]) & MASK
             elif m == "add" and len(ops) == 3 and ops[2] == "pc" and ops[1] in regs:
                 value = (pc + regs[ops[1]]) & MASK
+            elif m == "add" and len(ops) == 3 and ops[1] in regs and ops[2] in regs:
+                value = (regs[ops[1]] + regs[ops[2]]) & MASK
+            elif m.startswith("ldr") and len(ops) == 2 and re.fullmatch(r"\[(\w+), (\w+)\]", ops[1]):
+                pair = re.findall(r"\w+", ops[1])
+                if pair[0] in regs and pair[1] in regs:
+                    slot = (regs[pair[0]] + regs[pair[1]]) & MASK
+                    value, note = self.word(slot), self.jumps.get(slot, "")
             elif m == "add" and len(ops) == 2 and ops[1] == "pc" and dest in regs:
                 value = (pc + regs[dest]) & MASK
             elif m in ("add", "adds") and len(ops) == 3 and ops[1] in regs and ops[2].startswith("#") and "lsl" not in ins.op_str:
@@ -334,7 +343,8 @@ class Program:
 
     def starts(self, thumb=False):
         """Guessed starts of functions."""
-        found = set(a for a in self.names if any(s <= a < e for s, e in self.code))
+        sure = set(a for a in self.names if any(s <= a < e for s, e in self.code))
+        found = set()
         for start, end in self.code:
             previous = None
             for ins in self.sweep(start, end, thumb):
@@ -343,13 +353,19 @@ class Program:
                     if m == "addiu" and ops.startswith("$sp, $sp, -"):
                         first = previous if previous and previous.mnemonic == "addu" and "$gp" in previous.op_str else ins
                         found.add(first.address - 8 if first is previous else ins.address)
-                elif (m.startswith("push") and "lr" in ops) or (m.startswith("stm") and "sp!" in ops and "lr" in ops) or (m == "str" and ops.startswith("lr, [sp")) or (m == "stp" and ops.startswith("x29, x30, [sp") and ops.endswith("!")):
+                elif (m.startswith("push") and "lr" in ops) or (m.startswith("stm") and "sp!" in ops and "lr" in ops) or (m in ("str", "str.w") and re.match(r"lr, \[sp, #-\w+\]!", ops)) or (m == "stp" and ops.startswith("x29, x30, [sp") and ops.endswith("!")):
                     old = previous and previous.mnemonic == "mov" and previous.op_str in ("ip, sp", "r12, sp")
                     found.add(previous.address if old else ins.address)
                 if m in ("jal", "bl", "blx") and re.fullmatch(r"#?0x\w+", ops):
-                    found.add(int(ops.lstrip("#"), 0))
+                    sure.add(int(ops.lstrip("#"), 0))
                 previous = ins
-        return sorted(a for a in found if any(s <= a < e for s, e in self.code))
+        # Many functions do a little work before they save the return address
+        known = sorted(sure)
+        for a in list(found):
+            i = bisect.bisect_right(known, a)
+            if i and a - known[i - 1] <= 16:
+                found.discard(a)
+        return sorted(a for a in found | sure if any(s <= a < e for s, e in self.code))
 
 
 def show(ins, note, target, short=False):
@@ -378,6 +394,9 @@ def main():
     prog = Program(args.file, args.raw, args.base)
     thumb = args.thumb or (prog.arch == "arm" and not args.raw and prog.is_thumb())
 
+    if prog.mips16:
+        print("Warning: this program has MIPS16 code, which this tool reads wrongly and in which it finds no calls. "
+              "Use Ghidra (tools/ghidra.sh)", file=sys.stderr)
     if args.imports:
         print("\n".join(sorted(prog.imports)))
         return 0
@@ -442,7 +461,9 @@ def main():
         for ins, note, target in prog.walk(start, end, thumb):
             hit, how = False, "call"
             if args.calls:
-                if target is not None:
+                if target is None and wanted is not None and re.fullmatch(rf"b(\.w)? #{wanted:#x}", f"{ins.mnemonic} {ins.op_str}"):
+                    hit, how, note = True, "jump", f"{wanted:#x}"
+                elif target is not None:
                     hit = (wanted is not None and target == wanted) or (name is not None and name in (note, target))
                 elif ins.op_str.startswith("$t9"):
                     pass  # the call itself follows
