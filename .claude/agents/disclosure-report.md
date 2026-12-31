@@ -36,7 +36,7 @@ Go back to the code, harness or log for each finding instead of trusting the ear
 - **Assumptions**: any setting, stub or memory value invented during testing
 - **Versions**: tested and affected; tested and fixed; not tested. Never write "all versions".
 - **Already known?** Check CVE/NVD, the vendor's advisories and the release notes. If it matches a CVE, say whether this is the same flaw, an incomplete fix, or a new one. To decide, compare the code just before and just after each fixed version that an advisory names, and rerun your test on both. Do this also when an earlier version already closed the way in that you used: the first fix may have been incomplete
-- **Sister models?** If the vendor fixed the same flaw on other models, check the newest firmware of related models against the advisory's list. A model it leaves out can be worth a short report, and the fixed model is your control
+- **Sister models?** If the vendor fixed the same flaw on other models, a related model that the advisory leaves out may still have it. Note that in `review.md`, but do not draft a report for a bug that already has a CVE unless the user asks for one
 
 Then decide:
 
