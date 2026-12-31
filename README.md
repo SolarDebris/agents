@@ -36,7 +36,7 @@ To have one bug explained as a web page, use the skill:
 /explain-vulnerability finding 2 in targets/acme-x100
 ```
 
-It covers what the bug is, where the data comes from (with drawings), and the path through the code that leads to it. The report is a short Markdown file; `page.py` in the skill's folder checks it and draws the page. The skill works without the rest of this repository.
+It covers what the bug is, where the data comes from (with drawings), and the path through the code that leads to it. It is written for readers who have never seen machine code: each code step is described in words, and the page explains common technical terms. The report is a short Markdown file; `page.py` in the skill's folder checks its format and wording and draws the page. The skill works without the rest of this repository.
 
 Subagents cannot ask questions mid-run; they list what they need at the end. For back-and-forth work such as going through board photos or probing a board, make the agent the main conversation:
 
