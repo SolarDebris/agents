@@ -2,13 +2,16 @@
 """Read machine code from a Linux program or a raw image, with names filled in.
 
     disasm.py FILE ADDR [COUNT]        COUNT instructions from ADDR (default 40)
-    disasm.py FILE --func ADDR         the whole function that contains ADDR
-    disasm.py FILE --calls WHAT        every call of an imported function or address
+    disasm.py FILE --func ADDR [COUNT] the whole function that contains ADDR
+    disasm.py FILE --calls WHAT        every call of a function, and every place that uses its
+                                       address, such as a table or a "register handler" call
     disasm.py FILE --text WORDS        strings that contain WORDS, and where they are used
+    disasm.py FILE --data ADDR [COUNT] COUNT words of data, with what each one points to
     disasm.py FILE --imports           names of all imported functions
 
 For a raw image add:  --raw ARCH --base ADDR
 ARCH is arm, thumb, arm64, mips (little-endian) or mipsbe. An odd ADDR means Thumb.
+ADDR and WHAT can also be the name of a function. --short leaves out lines that say little.
 
 Names come from the import table, strings from the data. Calls through a pointer
 that is only known at run time are shown without a name and are not found by --calls.
@@ -280,10 +283,13 @@ class Program:
         return "" if m == "lui" or m == "adrp" else self.describe(value)
 
     def walk(self, start, end, thumb=False):
-        """Yields (instruction, note, call target or name)."""
+        """Yields (instruction, note, call target or name). self.loaded is the constant just put in a register."""
         regs, forget = {}, False
         for ins in self.sweep(start, end, thumb):
             note = self.track(ins, regs)
+            first = ins.op_str.split(",")[0]
+            self.loaded = regs.get(first) if note and not note.startswith("call:") else None
+            self.loaded_name = regs.get("name:" + first)
             if forget:
                 keep = {k: v for k, v in regs.items() if re.search(r"(\$s\d|\$fp|\br[4-9]|\br1[01]|\bs[bl]|\bfp|\bx(19|2\d))$", k)}
                 regs.clear()
@@ -299,6 +305,33 @@ class Program:
                     forget = True
                 yield ins, note, None
 
+    def find(self, what):
+        """An address, or the name of a function, as an address. None if the name is only imported."""
+        try:
+            return int(what, 0)
+        except ValueError:
+            pass
+        for addr, name in self.names.items():
+            if name == what and name not in self.imports:
+                return addr
+        if what in self.imports:
+            return next((a for a, n in self.names.items() if n == what), None)
+        sys.exit(f"no function called {what!r} in this program. See --imports")
+
+    def pointers(self, value):
+        """Places in the data that hold this address."""
+        want = {struct.pack(self.order + "I", v) for v in {value, value | (self.arch == "arm" and not self.string(value))}}
+        a, n = self.sections.get(".dynsym", (0, 0))
+        skip = lambda at: at in self.got or a <= at < a + n
+        for start, offset, length in self.segments:
+            block = self.data[offset:offset + length]
+            for w in want:
+                at = block.find(w)
+                while at >= 0:
+                    if (start + at) % 4 == 0 and not skip(start + at):
+                        yield start + at
+                    at = block.find(w, at + 1)
+
     def starts(self, thumb=False):
         """Guessed starts of functions."""
         found = set(a for a in self.names if any(s <= a < e for s, e in self.code))
@@ -311,14 +344,17 @@ class Program:
                         first = previous if previous and previous.mnemonic == "addu" and "$gp" in previous.op_str else ins
                         found.add(first.address - 8 if first is previous else ins.address)
                 elif (m.startswith("push") and "lr" in ops) or (m.startswith("stm") and "sp!" in ops and "lr" in ops) or (m == "str" and ops.startswith("lr, [sp")) or (m == "stp" and ops.startswith("x29, x30, [sp") and ops.endswith("!")):
-                    found.add(ins.address)
+                    old = previous and previous.mnemonic == "mov" and previous.op_str in ("ip, sp", "r12, sp")
+                    found.add(previous.address if old else ins.address)
                 if m in ("jal", "bl", "blx") and re.fullmatch(r"#?0x\w+", ops):
                     found.add(int(ops.lstrip("#"), 0))
                 previous = ins
         return sorted(a for a in found if any(s <= a < e for s, e in self.code))
 
 
-def show(ins, note, target):
+def show(ins, note, target, short=False):
+    if short and (ins.mnemonic == "nop" or re.match(r"\$gp, .*\(\$sp\)$", ins.op_str)):
+        return
     where = f"{target:#x} " if isinstance(target, int) else ""
     tail = f"   ; {where if note else ''}{note}" if note else ""
     print(f"{ins.address:#x}  {ins.bytes.hex():<10} {ins.mnemonic} {ins.op_str}{tail}".rstrip())
@@ -327,12 +363,14 @@ def show(ins, note, target):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file")
-    ap.add_argument("addr", nargs="?", type=lambda t: int(t, 0))
-    ap.add_argument("count", nargs="?", type=int, default=40)
-    ap.add_argument("--func", type=lambda t: int(t, 0))
+    ap.add_argument("addr", nargs="?")
+    ap.add_argument("count", nargs="?", type=int)
+    ap.add_argument("--func")
     ap.add_argument("--calls")
     ap.add_argument("--text")
+    ap.add_argument("--data")
     ap.add_argument("--imports", action="store_true")
+    ap.add_argument("--short", action="store_true", help="leave out nop and the reloading of $gp")
     ap.add_argument("--raw", choices=ARCHS)
     ap.add_argument("--base", type=lambda t: int(t, 0), default=0)
     ap.add_argument("--thumb", action="store_true", help="read a Linux ARM program as Thumb. Usually noticed without this")
@@ -343,7 +381,20 @@ def main():
     if args.imports:
         print("\n".join(sorted(prog.imports)))
         return 0
+    if args.data:
+        start = prog.find(args.data)
+        for at in range(start, start + 4 * int(args.addr or "16", 0), 4):
+            value = prog.word(at)
+            if value is None:
+                break
+            what = prog.describe(value)
+            print(f"{at:#x}  {value:08x}" + (f"   ; {what}" if what != f"{value:#x}" else ""))
+        return 0
+    if args.func:
+        args.count, args.func = int(args.addr, 0) if args.addr else None, prog.find(args.func)
+        args.addr = None
     if args.addr is not None:
+        args.addr, args.count = prog.find(args.addr), args.count or 40
         text = prog.string(args.addr)
         if text and not any(s <= args.addr < e for s, e in prog.code):
             print(f"{args.addr:#x} is data, not code: {text!r}")
@@ -352,7 +403,7 @@ def main():
         for i, row in enumerate(prog.walk(args.addr & ~1, args.addr + 4 * args.count + 8, thumb)):
             if i == args.count:
                 break
-            show(*row)
+            show(*row, args.short)
         return 0
     if args.func is not None:
         thumb = thumb or (prog.arch == "arm" and args.func & 1)
@@ -361,20 +412,20 @@ def main():
         if not at:
             sys.exit("no function found around that address")
         end = starts[at] if at < len(starts) else next(e for s, e in prog.code if s <= args.func < e)
-        for row in prog.walk(starts[at - 1], end, thumb):
-            show(*row)
+        for i, row in enumerate(prog.walk(starts[at - 1], end, thumb)):
+            if i == args.count:
+                break
+            show(*row, args.short)
         return 0
     if not args.calls and not args.text:
-        ap.error("give an address, --func, --calls, --text or --imports")
+        ap.error("give an address, --func, --calls, --text, --data or --imports")
 
-    wanted = None
+    wanted = name = None
     if args.calls:
-        try:
-            wanted = int(args.calls, 0) & ~1
-        except ValueError:
-            wanted = args.calls
-            if not prog.imports >= {wanted} and wanted not in prog.names.values():
-                sys.exit(f"no function called {wanted!r} in this program. See --imports")
+        wanted = prog.find(args.calls)
+        if wanted is not None and prog.arch == "arm":
+            wanted &= ~1
+        name = args.calls if not args.calls[0].isdigit() else prog.names.get(wanted)
     texts = {}
     if args.text:
         for start, offset, length in prog.segments:
@@ -389,14 +440,36 @@ def main():
     for start, end in prog.code:
         regs_note = None
         for ins, note, target in prog.walk(start, end, thumb):
-            hit = target is not None and (note == wanted or target == wanted) if args.calls else False
+            hit, how = False, "call"
+            if args.calls:
+                if target is not None:
+                    hit = (wanted is not None and target == wanted) or (name is not None and name in (note, target))
+                elif ins.op_str.startswith("$t9"):
+                    pass  # the call itself follows
+                elif wanted is not None and prog.loaded is not None and prog.loaded in (wanted, wanted | (prog.arch == "arm")):
+                    hit, how = True, "address used"
+                elif name and prog.loaded_name == name:
+                    hit, how = True, "address used"
             if args.text and note[:1] in "'\"" and note:
                 hit = any(repr(t[k:]).startswith(note[:60].rstrip(note[-1])) and len(note) > 3 for t in texts.values() for k in (0,))
             if hit:
                 at = bisect.bisect_right(starts, ins.address)
                 inside = f"{starts[at - 1]:#x}" if at else "?"
                 found += 1
-                print(f"{ins.address:#x} in function {inside}: {ins.mnemonic} {ins.op_str}   ; {note or hex(target)}"[:200])
+                what = note or (hex(target) if isinstance(target, int) else target)
+                print(f"{ins.address:#x} in function {inside}: {ins.mnemonic} {ins.op_str}   ; {'' if args.text or how == 'call' else how + ': '}{what}"[:200])
+    for start in texts:
+        for at in prog.pointers(start):
+            if found and any(s <= at < e for s, e in prog.code):
+                continue  # the constant that one of the lines above loads
+            found += 1
+            print(f"{at:#x} holds the address of the string at {start:#x} (a table, or a constant in the code)")
+    if args.calls and wanted is not None and wanted > 0xFFF:
+        for at in prog.pointers(wanted):
+            if found and any(s <= at < e for s, e in prog.code):
+                continue
+            found += 1
+            print(f"{at:#x} holds this address (a table, or a constant in the code)")
     print(f"{found} place(s) found")
     return 0
 

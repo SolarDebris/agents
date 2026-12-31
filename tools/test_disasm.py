@@ -37,6 +37,8 @@ def main():
             for name, ok in (
                 ("reads the text's address", "'hello there'" in listing),
                 ("finds the call", "1 place(s) found" in run(image, "--calls", "0x1020", *raw)),
+                ("finds where an address is used", "address used" in run(image, "--calls", "0x1040", *raw)),
+                ("stops after COUNT lines", run(image, "--func", "0x1004", "2", *raw).count("\n") == 2),
                 ("finds the use of the text", "1 place(s) found" in run(image, "--text", "hello", *raw)),
                 ("finds the function", run(image, "--func", "0x1004", *raw).startswith("0x1000 ")),
             ):
