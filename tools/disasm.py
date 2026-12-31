@@ -454,7 +454,7 @@ def main():
         for addr, text in list(texts.items())[:40]:
             print(f"string {addr:#x} {text[:100]!r}")
         if not texts:
-            sys.exit("no such string")
+            sys.exit("no such string. WORDS is plain text, not a pattern")
     starts, found = prog.starts(thumb), 0
     for start, end in prog.code:
         regs_note = None
