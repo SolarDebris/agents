@@ -35,7 +35,8 @@ Go back to the code, harness or log for each finding instead of trusting the ear
 - **Reachable by default?** Is the service enabled as shipped and actually started? What position and login does the attacker need?
 - **Assumptions**: any setting, stub or memory value invented during testing
 - **Versions**: tested and affected; tested and fixed; not tested. Never write "all versions".
-- **Already known?** Check CVE/NVD, the vendor's advisories and the release notes. If it matches a CVE, say whether this is the same flaw, an incomplete fix, or a new one.
+- **Already known?** Check CVE/NVD, the vendor's advisories and the release notes. If it matches a CVE, say whether this is the same flaw, an incomplete fix, or a new one. To decide, compare the code just before and just after each fixed version that an advisory names, and rerun your test on both. Do this also when an earlier version already closed the way in that you used: the first fix may have been incomplete
+- **Sister models?** If the vendor fixed the same flaw on other models, check the newest firmware of related models against the advisory's list. A model it leaves out can be worth a short report, and the fixed model is your control
 
 Then decide:
 
@@ -87,6 +88,7 @@ Start the timeline with the date found and leave dated lines for sent, acknowled
 
 Read the report as a busy engineer at the vendor who doubts it:
 
+- Run each check in the proof on a version known to be affected and on a fixed one. A check that says "not affected" for both is broken
 - Follow the steps to reproduce exactly as written, on the public firmware, using emulation where possible. Fix any step that needs knowledge that is not on the page.
 - Check every address, version, hash and quoted line against the source files.
 - Search for words that claim more than the evidence: "any", "all", "always", "trivially", "remote code execution". RCE needs code execution to have been shown. A crash is denial of service, or "memory corruption that may allow code execution".
