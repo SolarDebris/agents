@@ -94,10 +94,10 @@ class Program:
 
     def load_stubs(self):
         """Name the small jump stubs in .plt by the table entry that each one loads."""
-        for section in (".plt", ".plt.sec", ".iplt"):
-            if section not in self.sections:
-                continue
-            start, size = self.sections[section]
+        places = [self.sections[s] for s in (".plt", ".plt.sec", ".iplt") if s in self.sections]
+        if not places and self.jumps:
+            places = self.find_stubs()
+        for start, size in places:
             regs, first = {}, start
             for ins in self.sweep(start, start + size):
                 ops, m = ins.op_str, ins.mnemonic
@@ -120,6 +120,21 @@ class Program:
                     m3 = re.match(r"(\$\w+), (-?\w+)\((\$\w+)\)", ops) if m == "lw" else None
                     if m3 and "at:" + m3[1] in regs:
                         self.name_stub(first, regs["at:" + m3[1]])
+
+    def find_stubs(self):
+        """For programs without a section table: the stubs all look alike and stand together."""
+        looks = {
+            "arm": rb".[\xc0-\xcf]\x8f\xe2..\x8c\xe2.[\xf0-\xff]\xbc\xe5",
+            "arm64": rb"...[\x90\xb0\xd0\xf0]...\xf9....\x20\x02\x1f\xd6",
+            "mips": rb"..\x0f\x3c..\xf9\x8d",
+            "mipsbe": rb"\x3c\x0f..\x8d\xf9..",
+        }
+        places = []
+        for start, end in self.code:
+            found = [m.start() for m in re.finditer(looks[self.arch], self.read(start, end - start), re.S)]
+            if found:
+                places.append((start + found[0], found[-1] - found[0] + 16))
+        return places
 
     def is_thumb(self):
         """Read the code both ways. The right one calls far more known functions."""
