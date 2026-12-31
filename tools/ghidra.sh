@@ -30,6 +30,12 @@ Usage: tools/ghidra.sh COMMAND
                             Run ghidrasql on a program, e.g. -q "SELECT ..." or --http.
                             Rows are in .rows with -q, but in .results[0].rows with --http.
                             Read-only unless --write is given. With -q, prints only JSON rows
+                              C code:   SELECT text FROM pseudocode WHERE func_addr = 0x11fc4
+                              Callers:  SELECT printf('%x', call_site), src_func_name FROM call_edges
+                                        WHERE dst_func_name = 'recvfrom'
+                              Strings:  SELECT printf('%x', ref_addr), string_value FROM string_refs
+                                        WHERE string_value LIKE '%upload%'
+                              Columns:  SELECT * FROM TABLE LIMIT 1, for funcs, xrefs or instructions
   mcp-start | mcp-stop | mcp-status
                             Control the headless ghidra-mcp server on 127.0.0.1
 Only one process can hold a project: close it in ghidra-mcp before import, script or sql.
