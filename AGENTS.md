@@ -34,6 +34,7 @@ Each job has one instruction file. Read the one you need, skip the block between
 | Run firmware without the device, test findings, fuzz | `.claude/agents/emulation.md` | `emulation.md` |
 | UART, JTAG/SWD, flash dumps at the bench | `.claude/agents/hardware-access.md` | `hardware.md` |
 | Draft a vendor report | `.claude/agents/disclosure-report.md` | `disclosure/` |
+| Explain one bug as a web page | `.claude/skills/explain-vulnerability/SKILL.md` | `explained/` |
 
 ## Safety
 

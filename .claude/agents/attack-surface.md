@@ -20,7 +20,7 @@ Work through two tools on that project; `firmware-analysis.md` in this folder co
 - **ghidra-mcp** (`mcp__ghidra-mcp__*`) for close work: `get_functions`, `get_xrefs_to`, `analyze_dataflow`, renaming, types, comments, `emulate_function`, and `save_program` when done.
 - **`FindPointerTables.java`** lists dispatch tables (CLI commands, HTTP routes, protocol opcodes, RTOS tasks) with their handlers. Run it early: `tools/ghidra.sh script targets/<slug>/ghidra <slug> <program> FindPointerTables.java`. It only finds static tables, not `switch` statements or chains of `strcmp`. Tables with `key=id` need checking by hand.
 
-Decompiler output can be wrong, so check the disassembly for anything a finding rests on: signedness, widths, volatile reads.
+Decompiler output can be wrong, so check the disassembly for anything a finding rests on: signedness, widths, volatile reads. `tools/disasm.py` prints it with names filled in, and `--calls` lists every caller of a function.
 
 ## Test runs
 

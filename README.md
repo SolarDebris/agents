@@ -30,6 +30,14 @@ Run Claude Code in this repository and mention an agent:
 @agent-disclosure-report targets/acme-x100, findings 1 and 2
 ```
 
+To have one bug explained as a web page, use the skill:
+
+```
+/explain-vulnerability finding 2 in targets/acme-x100
+```
+
+It covers what the bug is, where the data comes from (with drawings), and the path through the code that leads to it. The report is a short Markdown file; `page.py` in the skill's folder checks it and draws the page. The skill works without the rest of this repository.
+
 Subagents cannot ask questions mid-run; they list what they need at the end. For back-and-forth work such as going through board photos or probing a board, make the agent the main conversation:
 
 ```bash
@@ -63,6 +71,10 @@ Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick, `qemu-user-
 ## Fuzzing
 
 `tools/fuzz_loop.py` is the mutation loop that `emulation` uses. It works with any harness that offers a `run(data)` function, needs no compiler or AFL++, and warns when the harness is slow or leaks state between cases. Check it with `python3 tools/test_fuzz_loop.py` (about 15 seconds).
+
+## Reading code without Ghidra
+
+`tools/disasm.py` prints ARM, Thumb, ARM64 and MIPS code from Linux programs or raw images, with the names of imported functions and the text that the code refers to. It also lists every call of a function and every use of a string. Check it with `python3 tools/test_disasm.py`.
 
 ## Ghidra scripts
 
