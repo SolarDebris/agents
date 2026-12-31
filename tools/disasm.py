@@ -344,7 +344,7 @@ class Program:
 
     def pointers(self, value):
         """Places in the data that hold this address."""
-        want = {struct.pack(self.order + "I", v) for v in {value, value | (self.arch == "arm" and not self.string(value))}}
+        want = {struct.pack(self.order + "I", v) for v in {value, value | (self.arch in ("arm", "thumb") and not self.string(value))}}
         a, n = self.sections.get(".dynsym", (0, 0))
         skip = lambda at: at in self.got or a <= at < a + n
         for start, offset, length in self.segments:
@@ -457,7 +457,7 @@ def main():
     wanted = name = None
     if args.calls:
         wanted = place = prog.find(args.calls)
-        if wanted is not None and prog.arch == "arm":
+        if wanted is not None and prog.arch in ("arm", "thumb"):
             wanted &= ~1
         name = args.calls if not args.calls[0].isdigit() else prog.names.get(wanted)
     texts = {}
@@ -482,7 +482,7 @@ def main():
                     hit = (wanted is not None and target == wanted) or (name is not None and name in (note, target))
                 elif ins.op_str.startswith("$t9"):
                     pass  # the call itself follows
-                elif wanted is not None and prog.loaded is not None and prog.loaded in (wanted, wanted | (prog.arch == "arm")):
+                elif wanted is not None and prog.loaded is not None and prog.loaded in (wanted, wanted | (prog.arch in ("arm", "thumb"))):
                     hit, how = True, "address used"
                 elif name and prog.loaded_name == name:
                     hit, how = True, "address used"

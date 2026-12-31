@@ -63,6 +63,16 @@ def main():
             print("PASS" if ok else "FAIL", arch, "finds the read and the write of a variable, not its neighbour")
             if not ok:
                 print(report)
+        # A handler at 0x1010 that is registered by its odd address, as Thumb code does
+        image = Path(tmp) / "handler"
+        image.write_bytes(bytes.fromhex("00b50148 00bd0000 11100000 00000000 70470000".replace(" ", "")).ljust(0x40, b"\0"))
+        for what in ("0x1010", "0x1011"):
+            report = run(image, "--calls", what, "--raw", "thumb", "--base", "0x1000")
+            ok = "address used" in report
+            failed += not ok
+            print("PASS" if ok else "FAIL", "thumb finds a registered handler as", what)
+            if not ok:
+                print(report)
         report = run(image, "0")
         failed += "not a Linux program" not in report
         print("PASS" if "not a Linux program" in report else "FAIL", "explains a file it cannot read")
