@@ -4,7 +4,8 @@
     disasm.py FILE ADDR [COUNT]        COUNT instructions from ADDR (default 40)
     disasm.py FILE --func ADDR [COUNT] the whole function that contains ADDR
     disasm.py FILE --calls WHAT        every call of a function, and every place that uses its
-                                       address, such as a table or a "register handler" call
+                                       address, such as a table or a "register handler" call.
+                                       For a variable: every read and write with a known address
     disasm.py FILE --text WORDS        strings that contain WORDS, and where they are used
     disasm.py FILE --data ADDR [COUNT] COUNT words of data, with what each one points to
     disasm.py FILE --imports           names of all imported functions
@@ -15,6 +16,7 @@ ADDR and WHAT can also be the name of a function. --short leaves out lines that 
 
 Names come from the import table, strings from the data. Calls through a pointer
 that is only known at run time are shown without a name and are not found by --calls.
+So "0 place(s) found" does not prove that nothing uses an address.
 The start of a function is a guess: the last place that saves the return address.
 Needs capstone and pyelftools (pip install capstone pyelftools).
 """
@@ -291,10 +293,23 @@ class Program:
             return note.strip()
         return "" if m == "lui" or m == "adrp" else self.describe(value)
 
+    def touches(self, ins, regs):
+        """The address in memory that a load or store uses, if its base register is known."""
+        if not re.match(r"(l[bhwd]|s[bhwd]|ldr|str)", ins.mnemonic):
+            return None
+        m = re.search(r"(-?\w+)?\((\$\w+)\)$", ins.op_str) or re.search(r"\[(\w+)(?:, #(-?\w+))?\]$", ins.op_str)
+        if not m:
+            return None
+        reg, offset = (m[2], m[1]) if m[2] and m[2].startswith("$") else (m[1], m[2])
+        base = self.gp if reg == "$gp" else regs.get(reg)
+        return None if base is None else (base + int(offset or "0", 0)) & MASK
+
     def walk(self, start, end, thumb=False):
-        """Yields (instruction, note, call target or name). self.loaded is the constant just put in a register."""
+        """Yields (instruction, note, call target or name). self.loaded is the constant just put in a register,
+        self.touched the known address that a load or store uses."""
         regs, forget = {}, False
         for ins in self.sweep(start, end, thumb):
+            self.touched = self.touches(ins, regs)
             note = self.track(ins, regs)
             first = ins.op_str.split(",")[0]
             self.loaded = regs.get(first) if note and not note.startswith("call:") else None
@@ -441,7 +456,7 @@ def main():
 
     wanted = name = None
     if args.calls:
-        wanted = prog.find(args.calls)
+        wanted = place = prog.find(args.calls)
         if wanted is not None and prog.arch == "arm":
             wanted &= ~1
         name = args.calls if not args.calls[0].isdigit() else prog.names.get(wanted)
@@ -471,6 +486,8 @@ def main():
                     hit, how = True, "address used"
                 elif name and prog.loaded_name == name:
                     hit, how = True, "address used"
+                elif place is not None and prog.touched == place:
+                    hit, how, note = True, "written" if ins.mnemonic[0] == "s" else "read", f"{place:#x}"
             if args.text and note[:1] in "'\"" and note:
                 hit = any(repr(t[k:]).startswith(note[:60].rstrip(note[-1])) and len(note) > 3 for t in texts.values() for k in (0,))
             if hit:

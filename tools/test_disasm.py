@@ -19,6 +19,14 @@ IMAGES = {
     "mipsbe": ["27bdffe0", "3c040000", "24841040", "0c000408", "00000000", "", "", "", "03e00008"],
 }
 
+# Each image: reads the words at 0x1040 and 0x1044, then writes the one at 0x1044.
+VARIABLES = {
+    "arm": ["0c009fe5", "001090e5", "041090e5", "041080e5", "1eff2fe1", "40100000"],
+    "arm64": ["00000090", "014040b9", "014440b9", "014400b9", "c0035fd6"],
+    "mips": ["0000043c", "4010828c", "4410828c", "441082ac", "0800e003"],
+    "mipsbe": ["3c040000", "8c821040", "8c821044", "ac821044", "03e00008"],
+}
+
 
 def run(*args):
     done = subprocess.run([sys.executable, str(DIS), *map(str, args)], capture_output=True, text=True)
@@ -46,6 +54,15 @@ def main():
                 print("PASS" if ok else "FAIL", arch, name)
                 if not ok:
                     print(listing)
+        for arch, words in VARIABLES.items():
+            image = Path(tmp) / arch
+            image.write_bytes(b"".join(bytes.fromhex(w) for w in words).ljust(0x60, b"\0"))
+            report = run(image, "--calls", "0x1044", "--raw", arch, "--base", "0x1000")
+            ok = report.count("read: 0x1044") == 1 and report.count("written: 0x1044") == 1 and "2 place(s)" in report
+            failed += not ok
+            print("PASS" if ok else "FAIL", arch, "finds the read and the write of a variable, not its neighbour")
+            if not ok:
+                print(report)
         report = run(image, "0")
         failed += "not a Linux program" not in report
         print("PASS" if "not a Linux program" in report else "FAIL", "explains a file it cannot read")
