@@ -280,7 +280,8 @@ class Program:
                 value = (ins.address + 4 + regs[dest]) & MASK  # not rounded down, unlike a load
             elif m in ("add", "adds") and len(ops) == 3 and ops[1] in regs and ops[2].startswith("#") and "lsl" not in ins.op_str:
                 value = regs[ops[1]] + num(ops[2])
-                if not self.string(value) and value not in self.names:
+                stepping = dest == ops[1] and self.string(value - 1)  # a pointer that walks through a text
+                if stepping or not self.string(value) and value not in self.names:
                     note = " "
             elif m in ("mov", "movs") and len(ops) == 2 and ops[1] in regs:
                 value = regs[ops[1]]

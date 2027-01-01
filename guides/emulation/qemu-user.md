@@ -1,11 +1,33 @@
 # One Linux program with qemu-user
 
+## Start with the launcher
+
+`tools/run_rootfs.py` does everything under "Isolation" and "Exec format error" below. It copies the root filesystem, runs the program in the copy, sealed off, stops everything afterwards and lists the files that the run made or changed. Each run starts fresh.
+
+```sh
+python3 tools/run_rootfs.py ROOT --trace -- /bin/program arguments
+```
+
+For a server or a network client, add a card and something on the other end of the cable. That can be any script of yours:
+
+```sh
+python3 tools/run_rootfs.py ROOT --net br0=192.168.1.1/24 --peer-net 192.168.1.50/24 --peer 'python3 /path/client.py' --setup 'mkdir -p /tmp/run' -- /usr/sbin/server -f
+```
+
+- `--setup` runs in the firmware's own shell, for settings and folders that the boot scripts make. `--put FILE=/PLACE` adds a file or replaces one.
+- A marker file shows up in the list at the end, so a command injection needs no other proof. Run the same input once with a harmless value as a control.
+- The peer starts after `--wait` seconds. An open port does not mean that the server is ready: have the peer repeat an ordinary request until it gets an ordinary answer, and only then send the test.
+- After `ulimit -c unlimited`, a crash also leaves a `qemu_*.core` file in the list, even if the program that crashed was started by another one.
+
+Write your own launcher only if this one cannot do what you need, and then read on.
+
 ## Isolation
 
 - With `unshare --pid`, add `--mount-proc`. Without it, a process listing inside the run shows everything on the host. A chroot inside needs its own `proc` mount as well.
 - `unshare --map-root-user` forbids `setgroups()`. A server that drops its rights then quits, often without a message. If that happens, create the user namespace yourself and write a full uid and gid map from outside it.
-- In a user namespace, bind-mounting the host's `/dev` fails. Mount a tmpfs there and bind `null`, `zero`, `urandom` and `random` one by one.
+- In a user namespace, bind-mounting the host's `/dev` fails. Mount a tmpfs with `mode=755` there and bind `null`, `zero`, `urandom` and `random` one by one.
 - In a user namespace, folders owned by other users, often `/tmp`, are not writable. Give the run its own `/tmp`, or a working command injection looks like a failed one.
+- Do not write into the root filesystem from outside. Its links, such as `/var/run -> /run`, then lead to this machine's own folders. Change into it first (`chroot`), then write.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
 - If the host has no `ip` command, use the image's own `ifconfig`; if it has neither, set addresses with `ioctl`. The emulation VM may also have no IPv6, so a server that binds IPv6 by default may need to be forced to IPv4.
 
@@ -57,6 +79,8 @@
 - A library the firmware keeps on device flash, not in the update image, often appears as a symlink the unpacker redirected to `/dev/null` for safety. Replace it with a small stub, but **unlink the path first**: writing onto the symlink follows it to the host's `/dev/null`, so your stub silently disappears and the program still fails to load it.
 - A program built for a very old kernel may pass sizes that a current one refuses. If `QEMU_STRACE=1` shows "Invalid argument" for a call that must work, look at the size or flag it passes, and patch the copy. Say so in the report.
 - If the system call trace stops early, the program has closed its error output. Send the trace to a file with `qemu-<arch>-static -strace -D FILE`.
+- Under gdb, OpenSSL's check of the processor stops with SIGILL. `handle SIGILL nostop noprint pass` lets it go on.
+- With `qemu-user` the stack may end just above the function under test. A long overflow then faults at that end first and looks like a different crash. An environment variable of 12,000 bytes moves the end away.
 - To see every command that a daemon starts, also after it goes to the background, set `QEMU_STRACE=1` and `QEMU_LOG_FILENAME=/tmp/trace.%d` (one file per process) and look for `execve`.
 
 ## Logins and refused requests

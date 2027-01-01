@@ -21,7 +21,7 @@ Search Ghidra with `tools/ghidra.sh sql targets/<slug>/ghidra <slug> <program> -
 
 ## Safety
 
-- Never run a firmware program directly on the host. Use Unicorn, a full-system emulator, or `qemu-user` in a chroot inside its own user, network, mount, PID and IPC namespaces, as an unprivileged user where possible. `qemu-user` alone is not isolation: it passes system calls to the host.
+- Never run a firmware program directly on the host. Use Unicorn, a full-system emulator, or `qemu-user` in a chroot inside its own user, network, mount, PID and IPC namespaces, as an unprivileged user where possible. `qemu-user` alone is not isolation: it passes system calls to the host. `tools/run_rootfs.py` does all this for a Linux program.
 - Give emulated systems no route to the internet or the local network.
 - Limit time, memory and disk, and cap trace logs. Leave one CPU core free. Fuzz for as long as the user asked, otherwise 10 minutes per target.
 - Killing a `timeout` wrapper leaves the emulator running. Start each emulator in its own process group and kill the group on every exit: errors, timeouts and signals.
@@ -46,7 +46,7 @@ A whole system can take days, so use it only when nothing smaller settles the qu
 
 ## 2. Build the harness
 
-Before you start, read the sections "Start and stop" (`unicorn.md`), "Isolation" and "Start it" (`qemu-user.md`) or "A small machine of your own" (`whole-system.md`). At every level:
+Before you start, read the sections "Start and stop" (`unicorn.md`), "Start with the launcher" and "Start it" (`qemu-user.md`) or "A small machine of your own" (`whole-system.md`). At every level:
 
 - Start each case from a clean state: memory, registers, files and settings. After a fault, build a new machine. State left from the last case creates false results.
 - Know where a good run ends. A run that stops anywhere else did not finish: report where it stopped, never its return value.

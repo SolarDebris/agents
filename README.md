@@ -68,6 +68,10 @@ ghidrasql is source-available, not open source: unmodified use is allowed, inclu
 
 Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick, `qemu-user-static`, and the Python packages `unicorn`, `capstone` and `pyelftools`. `emulation` can also use `qemu-system`, Renode, `afl++` and `unicornafl`; `hardware-access` uses `sigrok-cli`, `openocd` and `flashrom`.
 
+## Running Linux programs from firmware
+
+`tools/run_rootfs.py` runs a program from an unpacked root filesystem, sealed off from your machine. It copies the filesystem, picks the emulator for the processor, can connect a network card to a script of yours, and lists the files that the run made or changed. It needs `qemu-user-static` and Linux 6.7 or newer. Check it with `python3 tools/test_run_rootfs.py` (about 10 seconds, needs `clang` and `lld`).
+
 ## Fuzzing
 
 `tools/fuzz_loop.py` is the mutation loop that `emulation` uses. It works with any harness that offers a `run(data)` function, needs no compiler or AFL++, and warns when the harness is slow or leaks state between cases. Check it with `python3 tools/test_fuzz_loop.py` (about 15 seconds).
