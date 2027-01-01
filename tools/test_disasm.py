@@ -27,6 +27,13 @@ VARIABLES = {
     "mipsbe": ["3c040000", "8c821040", "8c821044", "ac821044", "03e00008"],
 }
 
+# Each image: a call, and straight after it the first of the instructions that load the address of TEXT.
+AFTER_CALL = {
+    "arm": ["00482de9", "050000eb", "08009fe5", "0000a0e1", "00008fe0", "0088bde8", "28000000", "", "1eff2fe1"],
+    "thumb": ["00b500f0", "0df80248", "c0467844", "00bd0000", "32000000", "", "", "", "70470000"],
+    "arm64": ["fd7bbfa9", "07000094", "00000090", "00000191", "c0035fd6", "", "", "", "c0035fd6"],
+}
+
 
 def run(*args):
     done = subprocess.run([sys.executable, str(DIS), *map(str, args)], capture_output=True, text=True)
@@ -63,6 +70,15 @@ def main():
             print("PASS" if ok else "FAIL", arch, "finds the read and the write of a variable, not its neighbour")
             if not ok:
                 print(report)
+        for arch, words in AFTER_CALL.items():
+            image = Path(tmp) / arch
+            image.write_bytes(b"".join(bytes.fromhex(w) if w else bytes(4) for w in words).ljust(0x40, b"\0") + TEXT)
+            report = run(image, "--text", "hello", "--raw", arch, "--base", "0x1000")
+            ok = "1 place(s) found" in report
+            failed += not ok
+            print("PASS" if ok else "FAIL", arch, "finds a text whose address is loaded straight after a call")
+            if not ok:
+                print(report + run(image, "0x1000", "9", "--raw", arch, "--base", "0x1000"))
         # A handler at 0x1010 that is registered by its odd address, as Thumb code does
         image = Path(tmp) / "handler"
         image.write_bytes(bytes.fromhex("00b50148 00bd0000 11100000 00000000 70470000".replace(" ", "")).ljust(0x40, b"\0"))

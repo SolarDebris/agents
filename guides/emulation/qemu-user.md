@@ -18,7 +18,25 @@
 
 ## Programs that it starts: "Exec format error"
 
-- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Many router programs have a non-zero ABI version in ELF byte 8, which the usual masks reject with "Exec format error", so mask out bytes 7 and 8. The same line works for little-endian ARM with machine bytes `\x28\x00` and `qemu-arm-static`. For big-endian MIPS:
+- `system()` and `popen()` start other ARM or MIPS programs, which needs `binfmt_misc`. Mount and register it inside the run's own user namespace, never on the host. Many router programs have a non-zero ABI version in ELF byte 8, which the usual masks reject with "Exec format error", so mask out bytes 7 and 8. First, inside the namespace:
+
+  ```sh
+  mount -t binfmt_misc none /proc/sys/fs/binfmt_misc
+  ```
+
+  For little-endian ARM:
+
+  ```sh
+  printf '%s' ':arm:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-arm-static:F' > /proc/sys/fs/binfmt_misc/register
+  ```
+
+  For ARM 64-bit:
+
+  ```sh
+  printf '%s' ':arm64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F' > /proc/sys/fs/binfmt_misc/register
+  ```
+
+  For big-endian MIPS:
 
   ```sh
   printf '%s' ':mipsbe:M::\x7fELF\x01\x02\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x08:\xff\xff\xff\xff\xff\xff\xff\x00\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff:/usr/bin/qemu-mips-static:F' > /proc/sys/fs/binfmt_misc/register
@@ -39,6 +57,7 @@
 - A library the firmware keeps on device flash, not in the update image, often appears as a symlink the unpacker redirected to `/dev/null` for safety. Replace it with a small stub, but **unlink the path first**: writing onto the symlink follows it to the host's `/dev/null`, so your stub silently disappears and the program still fails to load it.
 - A program built for a very old kernel may pass sizes that a current one refuses. If `QEMU_STRACE=1` shows "Invalid argument" for a call that must work, look at the size or flag it passes, and patch the copy. Say so in the report.
 - If the system call trace stops early, the program has closed its error output. Send the trace to a file with `qemu-<arch>-static -strace -D FILE`.
+- To see every command that a daemon starts, also after it goes to the background, set `QEMU_STRACE=1` and `QEMU_LOG_FILENAME=/tmp/trace.%d` (one file per process) and look for `execve`.
 
 ## Logins and refused requests
 

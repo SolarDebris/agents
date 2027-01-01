@@ -77,9 +77,12 @@ class Program:
         if dynamic:
             tags = {t.entry.d_tag: t.entry.d_val for t in dynamic.iter_tags()}
             self.dyn = list(dynamic.iter_symbols())
+            section = elf.get_section_by_name(".dynsym")
+            if section and section.num_symbols() > len(self.dyn):
+                self.dyn = list(section.iter_symbols())  # the hash table can leave out imported names
             for table in dynamic.get_relocation_tables().values():
                 for r in table.iter_relocations():
-                    if r["r_info_sym"] and self.dyn[r["r_info_sym"]].name:
+                    if 0 < r["r_info_sym"] < len(self.dyn) and self.dyn[r["r_info_sym"]].name:
                         self.jumps[r["r_offset"]] = self.dyn[r["r_info_sym"]].name
             if machine == "EM_MIPS" and "DT_PLTGOT" in tags:
                 got, first = tags["DT_PLTGOT"], tags.get("DT_MIPS_GOTSYM", 0)
@@ -274,7 +277,7 @@ class Program:
                     slot = (regs[pair[0]] + regs[pair[1]]) & MASK
                     value, note = self.word(slot), self.jumps.get(slot, "")
             elif m == "add" and len(ops) == 2 and ops[1] == "pc" and dest in regs:
-                value = (pc + regs[dest]) & MASK
+                value = (ins.address + 4 + regs[dest]) & MASK  # not rounded down, unlike a load
             elif m in ("add", "adds") and len(ops) == 3 and ops[1] in regs and ops[2].startswith("#") and "lsl" not in ins.op_str:
                 value = regs[ops[1]] + num(ops[2])
                 if not self.string(value) and value not in self.names:
@@ -308,16 +311,23 @@ class Program:
         """Yields (instruction, note, call target or name). self.loaded is the constant just put in a register,
         self.touched the known address that a load or store uses."""
         regs, forget = {}, False
+        def after_call():
+            keep = {k: v for k, v in regs.items() if re.search(r"(\$s\d|\$fp|\br[4-9]|\br1[01]|\bs[bl]|\bfp|\bx(19|2\d))$", k)}
+            regs.clear()
+            regs.update(keep)
+
+        delay = self.arch.startswith("mips")  # there, the instruction after a call runs before it
         for ins in self.sweep(start, end, thumb):
+            if forget and not delay:
+                after_call()
+                forget = False
             self.touched = self.touches(ins, regs)
             note = self.track(ins, regs)
             first = ins.op_str.split(",")[0]
             self.loaded = regs.get(first) if note and not note.startswith("call:") else None
             self.loaded_name = regs.get("name:" + first)
             if forget:
-                keep = {k: v for k, v in regs.items() if re.search(r"(\$s\d|\$fp|\br[4-9]|\br1[01]|\bs[bl]|\bfp|\bx(19|2\d))$", k)}
-                regs.clear()
-                regs.update(keep)
+                after_call()
                 forget = False
             if note.startswith("call:"):
                 what = note[5:]
