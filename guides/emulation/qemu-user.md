@@ -19,6 +19,18 @@ python3 tools/run_rootfs.py ROOT --net br0=192.168.1.1/24 --peer-net 192.168.1.5
 - The peer starts after `--wait` seconds. An open port does not mean that the server is ready: have the peer repeat an ordinary request until it gets an ordinary answer, and only then send the test.
 - After `ulimit -c unlimited`, a crash also leaves a `qemu_*.core` file in the list, even if the program that crashed was started by another one.
 
+**IPv6.** Add `--ipv6`, or addresses for both ends. Do not write a stand-in for IPv6 sockets, and do not change the program to use IPv4:
+
+```sh
+python3 tools/run_rootfs.py ROOT --net eth0 --net6 fe80::1/64 --peer-net6 fe80::2/64 --peer 'python3 /path/client.py' -- /usr/sbin/client6 eth0
+```
+
+- On a machine without IPv6, the run happens in a small Linux kernel that is itself an ordinary program. Build it once with `tools/ipv6/build.sh`, which takes about two minutes. Root rights are not needed.
+- Programs start about ten times slower there, so give the peer and `--time` more room. Three runs at once took 24 to 33 seconds each, of which the peer used 14.
+- In the peer, name the card with a link-local or multicast address: `('ff02::1:2%peer0', 547)`.
+- Big-endian firmware cannot answer a sender with an `fe80::` address under qemu-user 8.2, because the emulator turns the card's number around wrongly. Let the peer send from an address such as `2001:db8::2`. Programs that send with `IPV6_PKTINFO` are not affected.
+- For a harness of your own, `tools/with_ipv6.py COMMAND` runs any command in that kernel. Create a cable for big-endian firmware with card number `0x01000001`, which is the same in both directions.
+
 Write your own launcher only if this one cannot do what you need, and then read on.
 
 ## Isolation
@@ -29,7 +41,7 @@ Write your own launcher only if this one cannot do what you need, and then read 
 - In a user namespace, folders owned by other users, often `/tmp`, are not writable. Give the run its own `/tmp`, or a working command injection looks like a failed one.
 - Do not write into the root filesystem from outside. Its links, such as `/var/run -> /run`, then lead to this machine's own folders. Change into it first (`chroot`), then write.
 - `ulimit -v` breaks `qemu-user`; limit memory another way. Output from a killed program may be lost unless it has a terminal, so use a pty.
-- If the host has no `ip` command, use the image's own `ifconfig`; if it has neither, set addresses with `ioctl`. The emulation VM may also have no IPv6, so a server that binds IPv6 by default may need to be forced to IPv4.
+- If the host has no `ip` command, use the image's own `ifconfig`; if it has neither, set addresses with `ioctl`. If the machine has no IPv6, see "Start with the launcher".
 
 ## Start it
 

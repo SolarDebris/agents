@@ -70,7 +70,9 @@ Also useful: `binwalk`, `squashfs-tools`, `ubi_reader`, ImageMagick, `qemu-user-
 
 ## Running Linux programs from firmware
 
-`tools/run_rootfs.py` runs a program from an unpacked root filesystem, sealed off from your machine. It copies the filesystem, picks the emulator for the processor, can connect a network card to a script of yours, and lists the files that the run made or changed. It needs `qemu-user-static` and Linux 6.7 or newer. Check it with `python3 tools/test_run_rootfs.py` (about 10 seconds, needs `clang` and `lld`).
+`tools/run_rootfs.py` runs a program from an unpacked root filesystem, sealed off from your machine. It copies the filesystem, picks the emulator for the processor, can connect a network card to a script of yours, and lists the files that the run made or changed. It needs `qemu-user-static` and Linux 6.7 or newer. Check it with `python3 tools/test_run_rootfs.py` (about 20 seconds, needs `clang` and `lld`).
+
+On a machine without IPv6, such as many cloud sessions, `--ipv6` runs the program in a small Linux kernel that is itself an ordinary program. Build that kernel once with `tools/ipv6/build.sh` (x86-64, about two minutes). `tools/with_ipv6.py` runs any other command in it. Check it with `python3 tools/test_with_ipv6.py` (about 10 seconds).
 
 ## Fuzzing
 
